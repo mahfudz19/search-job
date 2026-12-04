@@ -1,0 +1,17 @@
+# Rahasia & konfigurasi lokal
+.env
+
+# Virtual environment & cache Python
+.venv/
+__pycache__/
+*.py[cod]
+
+# Output hasil generate & catatan rencana lokal
+data/
+plans/
+
+# File sistem macOS (Finder membuat ini otomatis)
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
