@@ -4,7 +4,7 @@ from pathlib import Path
 from datetime import date, datetime
 
 MAX_AGE_DAYS = 60
-raw_path = Path("data/raw/api.adzuna.com-2026-12-05.json")
+raw_path = Path("data/raw/api.adzuna.com-2026-12-06.json")
 out_path = Path("data/jobs.json")
 
 def normalize_desc(text: str | None) -> str:
@@ -40,12 +40,9 @@ else:
 raw = json.loads(raw_path.read_text(encoding="utf-8"))
 
 added = 0
-skipped = 0
+skipped_dup = 0
+skipped_old = 0
 
-seen_keys: dict[str, str] = {
-    normalize_key(j.get("title"), j.get("company")): jid
-    for jid, j in saved_jobs.items()
-}
 
 seen_descs: dict[str, str] = {
     normalize_desc(j.get("description")): jid
@@ -59,22 +56,30 @@ for keyword, payload in raw.items():
         job_id = str(job["id"])
         title = job.get("title")
         company = job.get("company", {}).get("display_name")
-        second_key = normalize_key(title, company)
         desc_clean = clean_description(job.get("description"))
         desc_key = normalize_desc(desc_clean)
 
         existing_id = (
             job_id if job_id in saved_jobs
-            else seen_keys.get(second_key) or seen_descs.get(desc_key)
+            else seen_descs.get(desc_key) if desc_key else None
         )
 
         if existing_id:
             if keyword not in saved_jobs[existing_id]["matched_keywords"]:
                 saved_jobs[existing_id]["matched_keywords"].append(keyword)
-            skipped += 1
+            if existing_id != job_id:
+                posts = saved_jobs[existing_id].setdefault("also_posted", [])
+                if not any(p["id"] == job_id for p in posts):
+                    posts.append({
+                        "id": job_id,
+                        "company": company,
+                        "redirect_url": job.get("redirect_url"),
+                    })
+            skipped_dup += 1
             continue
+
         if is_older_than(job.get("created")):
-            skipped += 1
+            skipped_old += 1
             continue
 
         # Simpan hanya field yang kita butuhkan
@@ -95,12 +100,12 @@ for keyword, payload in raw.items():
             "first_seen": date.today().isoformat(),
             "status": "new", # "new", "applied", "interview", "offer", "rejected"
         }
-        seen_descs[desc_key] = job_id
-        seen_keys[second_key] = job_id
+        if desc_key:
+            seen_descs[desc_key] = job_id
         added += 1
 
 # 3. Simpan kembali ke data/jobs.json
 out_path.parent.mkdir(parents=True, exist_ok=True)
 out_path.write_text(json.dumps(saved_jobs, indent=2), encoding="utf-8")
 
-print(f"Baru ditambahkan: {added} | Dilewati (duplikat): {skipped} | Total tersimpan: {len(saved_jobs)}")
+print(f"Baru: {added} | Duplikat: {skipped_dup} | Terlalu lama: {skipped_old} | Total: {len(saved_jobs)}")
