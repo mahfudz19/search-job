@@ -10,24 +10,24 @@ Saya memiliki minat besar pada arsitektur perangkat lunak (seperti *microservice
 ## Skill
 
 ### Bahasa Pemrograman
-* JavaScript / TypeScript
-* PHP
-* HTML5 & CSS3 / SCSS
-* SQL (MySQL)
+- JavaScript / TypeScript
+- PHP
+- HTML5 & CSS3 / SCSS
+- SQL (MySQL)
 
 ### Framework & Library
-* **Frontend:** React.js, Next.js, Tailwind CSS, Redux
-* **Backend:** Node.js (Express.js), PHP (Laravel, Custom Hybrid SPA MVC / Mazu Engine)
+- **Frontend:** React.js, Next.js, Tailwind CSS, Redux
+- **Backend:** Node.js (Express.js), PHP (Laravel, Custom Hybrid SPA MVC / Mazu Engine)
 
 ### Database, Cloud & DevOps Tools
-* **Database & Cache:** MongoDB, MySQL, Redis
-* **Cloud & Infrastruktur:** Google Cloud Platform (Cloud Run, Firebase), AWS, VPS, Heroku
-* **Tools & Metodologi:** Docker, CI/CD, Git, RESTful APIs, OOP Concept, Dependency Injection
-* **Platform Pihak Ketiga & API:** Xendit API, Google Workspace & Calendar API, LinkedIn OAuth API, Moodle LMS, Open Journal Systems (OJS), Neo Feeder PDDIKTI
+- **Database & Cache:** MongoDB, MySQL, Redis
+- **Cloud & Infrastruktur:** Google Cloud Platform (Cloud Run, Firebase), AWS, VPS, Heroku
+- **Tools & Metodologi:** Docker, CI/CD, Git, RESTful APIs, OOP Concept, Dependency Injection
+- **Platform Pihak Ketiga & API:** Xendit API, Google Workspace & Calendar API, LinkedIn OAuth API, Moodle LMS, Open Journal Systems (OJS), Neo Feeder PDDIKTI
 
 ### Skill Non-Teknis & Bahasa
-* **Kepemimpinan & Kolaborasi:** *Technical Mentoring* (membimbing *junior developer*), kepemimpinan arsitektur proyek *end-to-end*, komunikasi lintas tim.
-* **Bahasa:** Bahasa Indonesia (Aktif/Fasih), Bahasa Inggris (Profesional).
+- **Kepemimpinan & Kolaborasi:** *Technical Mentoring* (membimbing *junior developer*), kepemimpinan arsitektur proyek *end-to-end*, komunikasi lintas tim.
+- **Bahasa:** Bahasa Indonesia (Aktif/Fasih), Bahasa Inggris (Profesional).
 
 ---
 
@@ -57,35 +57,23 @@ Saya memiliki minat besar pada arsitektur perangkat lunak (seperti *microservice
 ## Proyek
 
 ### **1. SIAKAD (Campus ERP System) & Microservices Infrastructure**
-* **Teknologi:** React.js, Next.js, Tailwind CSS, Node.js (Express), MongoDB, Docker, GCP (Cloud Run, Firebase), VPS.
-* **Hasil:** Menghasilkan sistem ERP kampus fleksibel dengan manajemen hak akses dinamis, modul pembuatan surat otomatis menggunakan *custom rich-text editor*, serta sistem pengajuan dana terpusat. Infrastruktur tercontainerisasi memastikan sinkronisasi data ke Neo Feeder PDDIKTI berjalan tanpa gangguan dan seluruh antarmuka memiliki standar UX yang seragam.
+- **Teknologi:** React.js, Next.js, Tailwind CSS, Node.js (Express), MongoDB, Docker, GCP (Cloud Run, Firebase), VPS.
+- **Hasil:** Menghasilkan sistem ERP kampus fleksibel dengan manajemen hak akses dinamis, modul pembuatan surat otomatis menggunakan *custom rich-text editor*, serta sistem pengajuan dana terpusat. Infrastruktur tercontainerisasi memastikan sinkronisasi data ke Neo Feeder PDDIKTI berjalan tanpa gangguan dan seluruh antarmuka memiliki standar UX yang seragam.
 
 ### **2. Universal Talent App & Ekosistem Kampus Terintegrasi**
-* **Teknologi:** PHP (Custom Hybrid SPA MVC / Mazu Engine), JavaScript, Tailwind CSS, MySQL, Google Workspace API, Google Calendar API.
-* **Hasil:** Meningkatkan efisiensi layanan administrasi mahasiswa melalui sistem poin/*e-wallet* untuk pencetakan dokumen akademik, menyusun arsitektur awal modul *Student CV Builder*, serta mengotomatiskan distribusi jadwal akademik ke akun Google pribadi pengguna.
+- **Teknologi:** PHP (Custom Hybrid SPA MVC / Mazu Engine), JavaScript, Tailwind CSS, MySQL, Google Workspace API, Google Calendar API.
+- **Hasil:** Meningkatkan efisiensi layanan administrasi mahasiswa melalui sistem poin/*e-wallet* untuk pencetakan dokumen akademik, menyusun arsitektur awal modul *Student CV Builder*, serta mengotomatiskan distribusi jadwal akademik ke akun Google pribadi pengguna.
 
 ### **3. Financial Payout & Professional Portfolio Sync (TutorTPB)**
-* **Teknologi:** React.js, Next.js, Express.js, Xendit API, LinkedIn OAuth API, Heroku.
-* **Hasil:** Menyediakan sistem pencairan dana yang andal dan aman dari sisi transaksi finansial, serta mempermudah pengguna membangun profil profesional mereka secara instan melalui integrasi OAuth pihak ketiga.
+- **Teknologi:** React.js, Next.js, Express.js, Xendit API, LinkedIn OAuth API, Heroku.
+- **Hasil:** Menyediakan sistem pencairan dana yang andal dan aman dari sisi transaksi finansial, serta mempermudah pengguna membangun profil profesional mereka secara instan melalui integrasi OAuth pihak ketiga.
 
 ---
 
-## Pendidikan dan Sertifikasi
-
-### Pendidikan
-* **Universitas Teknologi AKBA Makassar**
-  * Sarjana (S1) Teknologi Informasi | *2020 – 2025*
-  * **IPK:** 3.87 / 4.00
-
-### Sertifikasi
-* *(Belum ada sertifikasi yang dicantumkan pada CV — silakan tambahkan nama sertifikasi, penerbit, dan tahun jika ada).*
+## Pendidikan
+- **Universitas Teknologi AKBA Makassar** — Sarjana (S1) Teknologi Informasi (2020 – 2025) | IPK: 3.87 / 4.00
 
 ---
 
 ## Preferensi Pekerjaan
-*(Catatan: Bagian ini belum tercantum di dalam CV Anda. Silakan sesuaikan detail di dalam tanda kurung siku `[...]` di bawah ini agar sesuai dengan kebutuhan Anda)*
-
-* **Posisi yang Dicari:** Full Stack Engineer, Senior Frontend/Backend Engineer, System Architect, atau Software Engineer.
-* **Lokasi / Sistem Kerja:** `[Misal: Remote / Hybrid / Onsite di Jakarta, Makassar, atau seluruh Indonesia]`
-* **Rentang Gaji yang Diharapkan:** `[Misal: Rp XX.000.000 – Rp XX.000.000 per bulan (Negosiable)]`
-* **Hal yang Tidak Diinginkan (Deal-breakers):** `[Misal: Lingkungan kerja tanpa dokumentasi teknis yang jelas, jam lembur rutin tanpa kompensasi, atau proyek yang tidak memiliki ruang untuk pengembangan arsitektur/skalabilitas]`
+- **Posisi yang Dicari:** Full Stack Engineer, Senior Frontend Engineer, Senior Backend Engineer, System Architect, Software Engineer.
