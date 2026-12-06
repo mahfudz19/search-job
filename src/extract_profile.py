@@ -1,4 +1,8 @@
+import sys
 import os
+import hashlib
+import json
+
 from pathlib import Path
 from dotenv import load_dotenv
 from anthropic import Anthropic
@@ -19,6 +23,16 @@ class ProfileAnalysis(BaseModel):
 # 2. Baca file portfolio.md
 portfolio_text = Path("portfolio.md").read_text(encoding="utf-8")
 
+output_path = Path("data/profile.json")
+current_hash = hashlib.sha256(portfolio_text.encode("utf-8")).hexdigest()
+
+
+if output_path.exists():
+    existing = json.loads(output_path.read_text(encoding="utf-8"))
+    if existing.get("source_hash") == current_hash:
+        print("Portfolio tidak berubah, menggunakan profile.json yang sudah ada.")
+        sys.exit(0)
+
 client = Anthropic(
     api_key=os.getenv("AI_API_KEY"),
     base_url=os.getenv("AI_BASE_URL")
@@ -34,6 +48,12 @@ dengan field persis seperti ini:
   "best_fit_roles": ["role1", "role2"],
   "search_keywords": ["keyword1", "keyword2"]
 }}
+
+Aturan untuk search_keywords:
+- Maksimal 6-8 kata kunci.
+- Fokus HANYA pada peran dan teknologi inti (misal: "Full Stack Developer", "Node.js Developer", "Next.js Developer", "React Developer", "Laravel Developer", "PHP Developer").
+- JANGAN masukkan nama perusahaan/integrasi pihak ketiga (seperti Xendit, Google Workspace, PDDIKTI).
+- JANGAN masukkan istilah terlalu umum yang menarik role non-web/lain (seperti Docker, REST API, System Architect).
 
 Portofolio:
 {portfolio_text}
@@ -55,8 +75,11 @@ if raw_text.startswith("```"):
 profile = ProfileAnalysis.model_validate_json(raw_text)
 
 # Buat folder data/ jika belum ada, lalu tulis ke data/profile.json
-output_path = Path("data/profile.json")
+data = profile.model_dump()
+data["source_hash"] = current_hash
+
 output_path.parent.mkdir(parents=True, exist_ok=True)
-output_path.write_text(profile.model_dump_json(indent=2), encoding="utf-8")
+output_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 print(f"Berhasil disimpan ke {output_path}")
+
