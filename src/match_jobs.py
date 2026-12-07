@@ -1,40 +1,72 @@
 import json
 from pathlib import Path
-from sentence_transformers import SentenceTransformer, util
 
-# 1. Siapkan teks profil dari data/profile.json
-profile = json.loads(Path("data/profile.json").read_text(encoding="utf-8"))
-all_skills = [s for items in profile["skills"].values() for s in items]
-profile_text = (
-    f"Level: {profile['level']}. "
-    f"Roles: {', '.join(profile['best_fit_roles'])}. "
-    f"Skills: {', '.join(all_skills)}. "
-)
+import numpy as np
+from sentence_transformers import SentenceTransformer
 
-# 2. Siapkan teks lowongan dari data/jobs.json
-jobs = list(json.loads(Path("data/jobs.json").read_text(encoding="utf-8")).values())
-job_texts = [f"{j.get('title', '')}. {j.get('description', '')}" for j in jobs]
+PROFILE_PATH = Path("data/profile.json")
+JOBS_PATH = Path("data/jobs.json")
+OUT_PATH = Path("data/scored.json")
+MODEL_NAME = "all-MiniLM-L6-v2"
 
-# 3. Muat model embedding & hitung cosine similarity
-model = SentenceTransformer("all-MiniLM-L6-v2")
-profile_emb = model.encode(profile_text, convert_to_tensor=True)
-job_embs = model.encode(job_texts, convert_to_tensor=True)
 
-scores = util.cos_sim(profile_emb, job_embs)[0].tolist()
+# 1. Baca input dari langkah sebelumnya
+def load_data():
+    profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
+    jobs_data = json.loads(JOBS_PATH.read_text(encoding="utf-8"))
+    jobs = list(jobs_data.values()) if isinstance(jobs_data, dict) else jobs_data
+    return profile, jobs
 
-# 4. Urutkan dari skor tertinggi, simpan ke data/scored.json & tampilkan 10 teratas
-ranked = sorted(zip(scores, jobs), key=lambda x: x[0], reverse=True)
 
-scored_results = [
-    {**job, "score": round(score, 4)}
-    for score, job in ranked
-]
+# 2. Ubah data profil & lowongan menjadi teks
+def profile_to_text(profile: dict) -> str:
+    skills = []
+    for items in profile.get("skills", {}).values():
+        if isinstance(items, list):
+            skills.extend(items)
+    roles = profile.get("best_fit_roles", [])
+    return f"Roles: {', '.join(roles)}. Skills: {', '.join(skills)}."
 
-out_path = Path("data/scored.json")
-out_path.parent.mkdir(parents=True, exist_ok=True)
-out_path.write_text(json.dumps(scored_results, indent=2), encoding="utf-8")
-print(f"Disimpan {len(scored_results)} lowongan ke {out_path}\n")
 
-for rank, (score, job) in enumerate(ranked[:10], start=1):
-    print(f"{rank:2d}. [{score:.4f}] {job.get('title')} — {job.get('company')}")
-    print(f"    {job.get('redirect_url')}")
+def job_to_text(job: dict) -> str:
+    return f"{job.get('title', '')}. {job.get('description', '')}"
+
+
+# 3. Ubah teks menjadi embedding (vektor angka)
+def get_embeddings(texts: list[str], model: SentenceTransformer) -> np.ndarray:
+    return model.encode(texts, convert_to_numpy=True)
+
+
+# 4. Hitung cosine similarity antara dua vektor
+def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    denom = np.linalg.norm(a) * np.linalg.norm(b)
+    return float(np.dot(a, b) / denom) if denom else 0.0
+
+
+# 5. Beri skor, urutkan dari tertinggi, dan simpan ke data/scored.json
+def score_and_save(profile_emb: np.ndarray, job_embs: np.ndarray, jobs: list[dict]):
+    scored = []
+    for job, job_emb in zip(jobs, job_embs):
+        score = cosine_similarity(profile_emb, job_emb)
+        scored.append({**job, "score": round(score, 4)})
+
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    OUT_PATH.write_text(json.dumps(scored, indent=2, ensure_ascii=False), encoding="utf-8")
+    return scored
+
+
+# 6. Jalankan seluruh pipeline langkah 4
+def main():
+    profile, jobs = load_data()
+    model = SentenceTransformer(MODEL_NAME)
+
+    profile_emb = get_embeddings([profile_to_text(profile)], model)[0]
+    job_embs = get_embeddings([job_to_text(j) for j in jobs], model)
+
+    scored = score_and_save(profile_emb, job_embs, jobs)
+    for job in scored[:10]:
+        print(f"{job['score']:.4f} | {job.get('title')} - {job.get('company')}")
+
+
+if __name__ == "__main__":
+    main()
