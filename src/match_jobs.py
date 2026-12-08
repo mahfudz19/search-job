@@ -3,17 +3,27 @@ from pathlib import Path
 
 import numpy as np
 from sentence_transformers import SentenceTransformer
+from pymongo import UpdateOne
+from pymongo.errors import BulkWriteError
+from db import get_db
 
-PROFILE_PATH = Path("data/profile.json")
-JOBS_PATH = Path("data/jobs.json")
-OUT_PATH = Path("data/scored.json")
-MODEL_NAME = "all-MiniLM-L6-v2"
-
+from dedupe_jobs import run_dedupe
 
 # 1. Baca input dari langkah sebelumnya
 def load_data():
-    profile = json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
-    jobs_data = json.loads(JOBS_PATH.read_text(encoding="utf-8"))
+    try:
+        profile = get_db()["profile"].find_one({"_id": "current"})
+    except ConnectionError as e:
+        raise SystemExit(f"Gagal terhubung ke database: {e}") from e
+    if not profile or not profile.get("search_keywords"):
+        raise ValueError("Profile 'current' tidak ditemukan atau 'search_keywords' kosong di database")
+
+    try:
+        jobs_path = run_dedupe()
+        jobs_data = json.loads(jobs_path.read_text(encoding="utf-8"))
+    except (ValueError, OSError, json.JSONDecodeError) as e:
+        raise SystemExit(f"Gagal memuat/dedupe lowongan: {e}") from e
+    
     jobs = list(jobs_data.values()) if isinstance(jobs_data, dict) else jobs_data
     return profile, jobs
 
@@ -47,18 +57,38 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
 def score_and_save(profile_emb: np.ndarray, job_embs: np.ndarray, jobs: list[dict]):
     scored = []
     for job, job_emb in zip(jobs, job_embs):
-        score = cosine_similarity(profile_emb, job_emb)
+        score = float(cosine_similarity(profile_emb, job_emb))
         scored.append({**job, "score": round(score, 4)})
 
     scored.sort(key=lambda x: x["score"], reverse=True)
-    OUT_PATH.write_text(json.dumps(scored, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    if scored:
+        ops = []
+        for job in scored:
+            doc = {k: v for k, v in job.items()
+                if k not in ("status", "first_seen", "matched_keywords", "also_posted")}
+            ops.append(UpdateOne(
+                {"id": job["id"]},
+                {
+                    "$set": doc,
+                    "$setOnInsert": {"status": "new", "first_seen": job["first_seen"]},
+                    "$addToSet": {"matched_keywords": {"$each": job.get("matched_keywords", [])}},
+                },
+                upsert=True,
+            ))
+        try:
+            get_db()["jobs"].bulk_write(ops, ordered=False)
+        except BulkWriteError as e:
+            errors = e.details.get("writeErrors", [])
+            raise SystemExit(f"Sebagian/semua job gagal disimpan ({len(errors)} error): {errors[:3]}") from e
+
     return scored
 
 
 # 6. Jalankan seluruh pipeline langkah 4
 def main():
     profile, jobs = load_data()
-    model = SentenceTransformer(MODEL_NAME)
+    model = SentenceTransformer("all-MiniLM-L6-v2")
 
     profile_emb = get_embeddings([profile_to_text(profile)], model)[0]
     job_embs = get_embeddings([job_to_text(j) for j in jobs], model)

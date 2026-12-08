@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from utils import responseAiToText
+from db import get_db
 
 load_dotenv()
 
@@ -25,10 +26,8 @@ class ProfileAnalysis(BaseModel):
     search_keywords: list[str]
 
 
-# 2. Baca file portfolio.md dan bangun prompt terlebih dahulu
-portfolio_text = Path("portfolio.md").read_text(encoding="utf-8")
-
-prompt = f"""
+def build_prompt(portfolio_text: str) -> str:
+    return f"""
 Analisis portofolio berikut dan kembalikan HANYA JSON valid (tanpa markdown/penjelasan)
 dengan field persis seperti ini:
 {{
@@ -68,45 +67,56 @@ Portofolio:
 {portfolio_text}
 """
 
-# 3. Buat hash dari kombinasi nama model + prompt (yang sudah mencakup portfolio_text)
-output_path = Path("data/profile.json")
-hash_payload = f"{MODEL_NAME}\n{prompt}"
-current_hash = hashlib.sha256(hash_payload.encode("utf-8")).hexdigest()
 
-if output_path.exists():
-    existing = json.loads(output_path.read_text(encoding="utf-8"))
-    if existing.get("source_hash") == current_hash:
-        print("Portfolio, prompt, dan model tidak berubah. Menggunakan profile.json yang sudah ada.")
-        sys.exit(0)
+def compute_hash(prompt: str) -> str:
+    return hashlib.sha256(f"{MODEL_NAME}\n{prompt}".encode("utf-8")).hexdigest()
 
-# 4. Panggil API AI
-client = Anthropic(
-    api_key=os.getenv("AI_API_KEY"),
-    base_url=os.getenv("AI_BASE_URL"),
-)
 
-response = client.messages.create(
-    model=MODEL_NAME,
-    max_tokens=1024,
-    messages=[{"role": "user", "content": prompt}],
-)
+def is_cached(current_hash: str) -> bool:
+    return bool(get_db()["profile"].find_one({"source_hash": current_hash}, {"_id": 1}))
 
-raw_text = responseAiToText.extract_ai_response(response)
-if not raw_text or not raw_text.strip():
-    raise ValueError("Respons AI kosong atau gagal diekstrak.")
 
-raw_text = raw_text.strip()
-if raw_text.startswith("```"):
-    raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+def extract_profile(prompt: str) -> ProfileAnalysis:
+    client = Anthropic(
+        api_key=os.getenv("AI_API_KEY"),
+        base_url=os.getenv("AI_BASE_URL"),
+    )
+    response = client.messages.create(
+        model=MODEL_NAME,
+        max_tokens=1024,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    raw_text = responseAiToText.extract_ai_response(response)
+    if not raw_text or not raw_text.strip():
+        raise ValueError("Respons AI kosong atau gagal diekstrak.")
 
-# 5. Validasi dan simpan hasil
-profile = ProfileAnalysis.model_validate_json(raw_text)
+    raw_text = raw_text.strip()
+    if raw_text.startswith("```"):
+        raw_text = raw_text.split("\n", 1)[1].rsplit("```", 1)[0].strip()
 
-data = profile.model_dump()
-data["source_hash"] = current_hash
-data["model"] = MODEL_NAME
+    return ProfileAnalysis.model_validate_json(raw_text)
 
-output_path.parent.mkdir(parents=True, exist_ok=True)
-output_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-print(f"Berhasil disimpan ke {output_path}")
+def save_profile(profile: ProfileAnalysis, current_hash: str) -> None:
+    data = profile.model_dump()
+    data["source_hash"] = current_hash
+    data["model"] = MODEL_NAME
+    get_db()["profile"].replace_one({"_id": "current"}, data, upsert=True)
+
+
+def main() -> None:
+    portfolio_text = Path("portfolio.md").read_text(encoding="utf-8")
+    prompt = build_prompt(portfolio_text)
+    current_hash = compute_hash(prompt)
+
+    if is_cached(current_hash):
+        print("Portfolio, prompt, dan model tidak berubah. Menggunakan profil di MongoDB yang sudah ada.")
+        return
+
+    profile = extract_profile(prompt)
+    save_profile(profile, current_hash)
+    print("Berhasil disimpan ke MongoDB collection 'profile'")
+
+
+if __name__ == "__main__":
+    main()

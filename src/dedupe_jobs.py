@@ -2,14 +2,14 @@ import re
 import json
 from pathlib import Path
 from datetime import date, datetime
+from fetch_jobs_adzuna import fetch_jobs_adzuna
 
 MAX_AGE_DAYS = 60
-raw_path = Path("data/raw/api.adzuna.com-2026-12-06.json")
-out_path = Path("data/jobs.json")
 
 def normalize_desc(text: str | None) -> str:
     clean = re.sub(r"[^a-z0-9\s]", "", (text or "").lower())
     return " ".join(clean.split())[:120]
+
 
 def normalize_key(title: str | None, company: str | None) -> str:
     clean_title = re.sub(r"[^a-z0-9\s]", "", (title or "").lower())
@@ -31,81 +31,108 @@ def is_older_than(created: str | None, max_days: int = MAX_AGE_DAYS) -> bool:
     created_date = datetime.fromisoformat(created.replace("Z", "+00:00")).date()
     return (date.today() - created_date).days > max_days
 
-# 1. Muat lowongan yang sudah pernah tersimpan (jika ada)
-if out_path.exists():
-    saved_jobs: dict[str, str] = json.loads(out_path.read_text(encoding="utf-8"))
-else: 
-    saved_jobs = {}
 
-raw = json.loads(raw_path.read_text(encoding="utf-8"))
-
-added = 0
-skipped_dup = 0
-skipped_old = 0
+def load_jobs(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
-seen_descs: dict[str, str] = {
-    normalize_desc(j.get("description")): jid
-    for jid, j in saved_jobs.items()
-    if j.get("description")
-}
+def save_jobs(path: Path, jobs: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(jobs, indent=2), encoding="utf-8")
 
-# 2. Loop semua kata kunci dan lowongannya
-for keyword, payload in raw.items():
-    for job in payload.get("results", []):
-        job_id = str(job["id"])
-        title = job.get("title")
-        company = job.get("company", {}).get("display_name")
-        desc_clean = clean_description(job.get("description"))
-        desc_key = normalize_desc(desc_clean)
 
-        existing_id = (
-            job_id if job_id in saved_jobs
-            else seen_descs.get(desc_key) if desc_key else None
-        )
+def merge_duplicate(
+    existing_job: dict,
+    job: dict,
+    job_id: str,
+    existing_id: str,
+    keyword: str,
+) -> None:
+    if keyword not in existing_job["matched_keywords"]:
+        existing_job["matched_keywords"].append(keyword)
+    if existing_id != job_id:
+        posts = existing_job.setdefault("also_posted", [])
+        if not any(p["id"] == job_id for p in posts):
+            posts.append({
+                "id": job_id,
+                "company": job.get("company", {}).get("display_name"),
+                "redirect_url": job.get("redirect_url"),
+            })
 
-        if existing_id:
-            if keyword not in saved_jobs[existing_id]["matched_keywords"]:
-                saved_jobs[existing_id]["matched_keywords"].append(keyword)
-            if existing_id != job_id:
-                posts = saved_jobs[existing_id].setdefault("also_posted", [])
-                if not any(p["id"] == job_id for p in posts):
-                    posts.append({
-                        "id": job_id,
-                        "company": company,
-                        "redirect_url": job.get("redirect_url"),
-                    })
-            skipped_dup += 1
-            continue
 
-        if is_older_than(job.get("created")):
-            skipped_old += 1
-            continue
+def build_job_record(job: dict, job_id: str, keyword: str, desc_clean: str) -> dict:
+    return {
+        "id": job_id,
+        "title": job.get("title"),
+        "company": job.get("company", {}).get("display_name"),
+        "location": job.get("location", {}).get("display_name"),
+        "category": job.get("category", {}).get("label"),
+        "description": desc_clean,
+        "salary_min": job.get("salary_min"),
+        "salary_max": job.get("salary_max"),
+        "contract_type": job.get("contract_type"),
+        "contract_time": job.get("contract_time"),
+        "created": job.get("created"),
+        "redirect_url": job.get("redirect_url"),
+        "matched_keywords": [keyword],
+        "first_seen": date.today().isoformat(),
+        "status": "new",  # "new", "applied", "interview", "offer", "rejected"
+    }
 
-        # Simpan hanya field yang kita butuhkan
-        saved_jobs[job_id] = {
-            "id": job_id,
-            "title": job.get("title"),
-            "company": job.get("company", {}).get("display_name"),
-            "location": job.get("location", {}).get("display_name"),
-            "category": job.get("category", {}).get("label"),
-            "description": clean_description(job.get("description")),
-            "salary_min": job.get("salary_min"),
-            "salary_max": job.get("salary_max"),
-            "contract_type": job.get("contract_type"),
-            "contract_time": job.get("contract_time"),
-            "created": job.get("created"),
-            "redirect_url": job.get("redirect_url"),
-            "matched_keywords": [keyword],
-            "first_seen": date.today().isoformat(),
-            "status": "new", # "new", "applied", "interview", "offer", "rejected"
-        }
-        if desc_key:
-            seen_descs[desc_key] = job_id
-        added += 1
 
-# 3. Simpan kembali ke data/jobs.json
-out_path.parent.mkdir(parents=True, exist_ok=True)
-out_path.write_text(json.dumps(saved_jobs, indent=2), encoding="utf-8")
+def dedupe_jobs(raw: dict, saved_jobs: dict) -> tuple[int, int, int]:
+    added = 0
+    skipped_dup = 0
+    skipped_old = 0
 
-print(f"Baru: {added} | Duplikat: {skipped_dup} | Terlalu lama: {skipped_old} | Total: {len(saved_jobs)}")
+    seen_descs: dict[str, str] = {
+        normalize_desc(j.get("description")): jid
+        for jid, j in saved_jobs.items()
+        if j.get("description")
+    }
+
+    for keyword, payload in raw.items():
+        for job in payload.get("results", []):
+            job_id = str(job["id"])
+            desc_clean = clean_description(job.get("description"))
+            desc_key = normalize_desc(desc_clean)
+
+            existing_id = (
+                job_id if job_id in saved_jobs
+                else seen_descs.get(desc_key) if desc_key else None
+            )
+
+            if existing_id:
+                merge_duplicate(saved_jobs[existing_id], job, job_id, existing_id, keyword)
+                skipped_dup += 1
+                continue
+
+            if is_older_than(job.get("created")):
+                skipped_old += 1
+                continue
+
+            saved_jobs[job_id] = build_job_record(job, job_id, keyword, desc_clean)
+            if desc_key:
+                seen_descs[desc_key] = job_id
+            added += 1
+
+    return added, skipped_dup, skipped_old
+
+
+def run_dedupe() -> None:
+    raw_path = fetch_jobs_adzuna()
+    out_path = Path(".tmp/dedupe") / f"api.adzuna.com-{date.today().isoformat()}.json"
+
+    saved_jobs = load_jobs(out_path)
+    raw = load_jobs(raw_path)
+    added, skipped_dup, skipped_old = dedupe_jobs(raw, saved_jobs)
+    save_jobs(out_path, saved_jobs)
+    print(f"Baru: {added} | Duplikat: {skipped_dup} | Terlalu lama: {skipped_old} | Total: {len(saved_jobs)}")
+
+    return out_path
+
+
+if __name__ == "__main__":
+    run_dedupe()
