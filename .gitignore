@@ -1,6 +1,7 @@
 # Rahasia & konfigurasi lokal
 .env
 .tmp/
+.logs/
 
 # Virtual environment & cache Python
 .venv/
