@@ -14,14 +14,21 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
-from pathlib import Path
 
 from utils.responseAiToText import extract_ai_response
-from db.store import TOOLS, append_chat_messages, get_chat_history, get_jobs, get_profile, set_job_status
+from db.store import (
+    PERSONA_FILES,
+    TOOLS,
+    append_chat_messages,
+    get_chat_history,
+    get_jobs,
+    get_persona,
+    get_profile,
+    save_persona,
+    set_job_status,
+)
 load_dotenv()
 
-PERSONA_DIR = Path(__file__).resolve().parent.parent / "persona"
-PERSONA_FILES = ("SOUL.md", "USER.md", "MEMORY.md")
 MAX_CHARS_PER_FILE = 3000
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
@@ -109,13 +116,12 @@ def build_system_prompt() -> str:
         "Jika user meminta mengubah persona/memori, WAJIB panggil tool `update_persona` "
         "terlebih dahulu; jika tidak dipanggil, anggap perubahan tidak terjadi."
     )
+    docs = get_persona()
     parts = []
     for filename in PERSONA_FILES:
-        path = PERSONA_DIR / filename
-        if path.exists():
-            text = path.read_text(encoding="utf-8").strip()[:MAX_CHARS_PER_FILE]
-            if text:
-                parts.append(f"## {filename}\n{text}")
+        text = docs.get(filename, "").strip()[:MAX_CHARS_PER_FILE]
+        if text:
+            parts.append(f"## {filename}\n{text}")
     return header + "\n\n" + "\n\n".join(parts)
 
 
@@ -127,10 +133,7 @@ async def soul(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Contoh: /soul Jawab singkat dalam bahasa Indonesia.")
         return
 
-    soul_path = PERSONA_DIR / "SOUL.md"
-    soul_path.parent.mkdir(parents=True, exist_ok=True)
-    with soul_path.open("a", encoding="utf-8") as f:
-        f.write(f"\n- {instruction}")
+    save_persona("SOUL.md", instruction)
     await update.message.reply_text("SOUL.md diperbarui.")
 
 
@@ -146,16 +149,9 @@ def run_tool(name: str, args: dict) -> str:
         return json.dumps(get_profile(), default=str, ensure_ascii=False)
     if name == "update_persona":
         filename = args["filename"]
-        if filename not in PERSONA_FILES:
-            return json.dumps({"error": "File tidak diizinkan"})
-        path = PERSONA_DIR / filename
-        path.parent.mkdir(parents=True, exist_ok=True)
         mode = args.get("mode", "append")
-        if mode == "replace":
-            path.write_text(args["content"].strip() + "\n", encoding="utf-8")
-        else:
-            with path.open("a", encoding="utf-8") as f:
-                f.write(f"\n- {args['content'].strip()}")
+        if not save_persona(filename, args["content"], mode):
+            return json.dumps({"error": "File tidak diizinkan"})
         return json.dumps({
             "ok": True,
             "file": filename,
