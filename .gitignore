@@ -2,6 +2,7 @@
 .env
 .tmp/
 .logs/
+persona/
 
 # Virtual environment & cache Python
 .venv/
