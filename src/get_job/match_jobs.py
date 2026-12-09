@@ -6,13 +6,14 @@ from sentence_transformers import SentenceTransformer
 from pymongo import UpdateOne
 from pymongo.errors import BulkWriteError
 from db.db import get_db
+from db.store import get_profile
 
 from get_job.dedupe_jobs import run_dedupe
 
 # 1. Baca input dari langkah sebelumnya
 def load_data():
     try:
-        profile = get_db()["profile"].find_one({"_id": "current"})
+        profile = get_profile()
     except ConnectionError as e:
         raise SystemExit(f"Gagal terhubung ke database: {e}") from e
     if not profile or not profile.get("search_keywords"):

@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from dotenv import load_dotenv
-from db.db import get_db
+from db.store import get_profile
 
 load_dotenv()
 
@@ -19,7 +19,7 @@ def fetch_jobs_adzuna():
 
     # 1. Baca search_keywords dari database
     try:
-        profile = get_db()["profile"].find_one({"_id": "current"})
+        profile = get_profile()
     except ConnectionError as e:
         raise SystemExit(f"Gagal terhubung ke database: {e}") from e
     if not profile or not profile.get("search_keywords"):

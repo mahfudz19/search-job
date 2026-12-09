@@ -9,7 +9,10 @@ _client = None
 
 
 def ensure_indexes(db):
-    db["jobs"].create_index("redirect_url", unique=True)
+    db["jobs"].create_index("id", unique=True)
+    db["jobs"].create_index("status")
+    db["jobs"].create_index([("title_key", 1), ("company_key", 1)])
+    db["jobs"].create_index("desc_key")
 
 
 def get_db():
