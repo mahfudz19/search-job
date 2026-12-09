@@ -5,9 +5,9 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 from pymongo import UpdateOne
 from pymongo.errors import BulkWriteError
-from db import get_db
+from db.db import get_db
 
-from dedupe_jobs import run_dedupe
+from get_job.dedupe_jobs import run_dedupe
 
 # 1. Baca input dari langkah sebelumnya
 def load_data():

@@ -2,7 +2,7 @@ import re
 import json
 from pathlib import Path
 from datetime import date, datetime
-from fetch_jobs_adzuna import fetch_jobs_adzuna
+from get_job.fetch.jobs_adzuna import fetch_jobs_adzuna
 
 MAX_AGE_DAYS = 60
 

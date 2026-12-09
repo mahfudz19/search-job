@@ -6,6 +6,7 @@
 .venv/
 __pycache__/
 *.py[cod]
+*.egg-info/
 
 # Output hasil generate & catatan rencana lokal
 data/

@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel
 
 from utils import responseAiToText
-from db import get_db
+from db.db import get_db
 
 load_dotenv()
 

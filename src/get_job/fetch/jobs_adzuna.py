@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from dotenv import load_dotenv
-from db import get_db
+from db.db import get_db
 
 load_dotenv()
 

@@ -6,13 +6,18 @@ Agent Python untuk mengekstrak profil dari portofolio Markdown dan mencocokkanny
 
 ```text
 search-job/
-├── .env                  # API key & base URL (tidak di-commit)
-├── portfolio.md          # Profil / CV dalam format Markdown
-├── data/
-│   └── profile.json      # Hasil ekstraksi profil (JSON tervalidasi)
+├── .env                        # API key, base URL, MongoDB URL (tidak di-commit)
+├── portfolio.md                # Profil / CV dalam format Markdown
+├── pyproject.toml              # Konfigurasi package src/
 └── src/
-    ├── test_api.py       # Tes koneksi ke API model
-    ├── extract_profile.py# Ekstrak portfolio.md -> data/profile.json
+    ├── extract_profile.py      # Ekstrak portfolio.md -> MongoDB (profile)
+    ├── db/
+    │   └── db.py               # Koneksi MongoDB
+    ├── get_job/
+    │   ├── dedupe_jobs.py      # Deduplikasi & filter umur lowongan
+    │   ├── match_jobs.py       # Hitung kecocokan profil & simpan ke MongoDB (jobs)
+    │   └── fetch/
+    │       └── jobs_adzuna.py  # Ambil lowongan dari Adzuna API
     └── utils/
         └── responseAiToText.py
 ```
@@ -25,27 +30,28 @@ search-job/
    source .venv/bin/activate
    ```
 
-2. Install dependensi:
+2. Install dependensi dan register package lokal (`src/`):
    ```bash
-   pip install anthropic python-dotenv pydantic
+   pip install -e .
    ```
 
 3. Buat file `.env`:
    ```env
    AI_API_KEY=isi-api-key-anda
    AI_BASE_URL=http://localhost:20128
+   MONGODB_URL=isi-mongodb-uri-anda
+   ADZUNA_APP_ID=isi-app-id-adzuna
+   ADZUNA_APP_KEY=isi-app-key-adzuna
    ```
 
 ## Cara Menjalankan
 
-1. Tes koneksi API:
+1. Ekstrak profil ke MongoDB:
    ```bash
-   python3 src/test_api.py
+   python -m extract_profile
    ```
 
-2. Ekstrak profil ke JSON:
+2. Ambil, dedupe, dan cocokkan lowongan ke MongoDB:
    ```bash
-   python3 src/extract_profile.py
+   python -m get_job.match_jobs
    ```
-
-*(Tips: nanti setiap kali Anda menambah tahap baru—misalnya script pencocokan lowongan—tinggal tambahkan di bagian **Struktur Project** dan **Cara Menjalankan**.)**(Tips: nanti setiap kali Anda menambah tahap baru—misalnya script pencocokan lowongan—tinggal tambahkan di bagian **Struktur Project** dan **Cara Menjalankan**.)*
