@@ -1,0 +1,76 @@
+name: Deploy to Cloud Run
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  REGION: asia-southeast2
+  SERVICE_NAME: search-job
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Configure Docker
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build & Push Image
+        run: |
+          IMAGE="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/cloud-run-source-deploy/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> $GITHUB_ENV
+
+      - name: Prepare env.yaml from ENV_VARS secret
+        env:
+          ENV_VARS: ${{ secrets.ENV_VARS }}
+        run: |
+          python3 -c '
+          import os, json
+          lines = {}
+          for line in os.environ["ENV_VARS"].splitlines():
+              line = line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              k, v = line.split("=", 1)
+              lines[k.strip()] = v.strip().strip("\x27\"")
+          with open("env.yaml", "w") as f:
+              for k, v in lines.items():
+                  f.write(f"{k}: {json.dumps(v)}\n")
+          '
+
+      - name: Deploy to Cloud Run (Always Free)
+        run: |
+          gcloud run deploy ${{ env.SERVICE_NAME }} \
+            --image "${{ env.IMAGE }}" \
+            --region ${{ env.REGION }} \
+            --platform managed \
+            --allow-unauthenticated \
+            --min-instances 0 \
+            --max-instances 1 \
+            --cpu-throttling \
+            --memory 512Mi \
+            --env-vars-file env.yaml
+
+      - name: Cleanup old images in Artifact Registry
+        if: success()
+        run: |
+          REPO="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/cloud-run-source-deploy/${{ env.SERVICE_NAME }}"
+          for digest in $(gcloud artifacts docker images list "$REPO" --include-tags --format='value(DIGEST)' --filter="-tags:${{ github.sha }}"); do
+            gcloud artifacts docker images delete "${REPO}@${digest}" --delete-tags --quiet || true
+          done
+
+      - name: Cleanup env.yaml
+        if: always()
+        run: rm -f env.yaml

@@ -1,0 +1,11 @@
+.venv
+.env
+.git
+.github
+.logs
+logs
+.tmp
+__pycache__
+*.pyc
+*.pyo
+.DS_Store

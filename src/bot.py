@@ -123,8 +123,21 @@ def main():
     app.add_handler(CommandHandler("lowongan", lowongan))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_error_handler(error_handler)
-    log.info("bot mulai polling")
-    app.run_polling()
+
+    webhook_url = os.environ.get("WEBHOOK_URL")
+    if webhook_url:
+        port = int(os.environ.get("PORT", 8080))
+        log.info("bot mulai webhook di port %s", port)
+        app.run_webhook(
+            listen="0.0.0.0",
+            port=port,
+            url_path=TOKEN,
+            webhook_url=f"{webhook_url.rstrip('/')}/{TOKEN}",
+        )
+    else:
+        log.info("bot mulai polling")
+        app.run_polling()
+    
 
 
 if __name__ == "__main__":
