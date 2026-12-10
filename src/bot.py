@@ -21,7 +21,7 @@ load_dotenv()
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 ALLOWED_CHAT_ID = int(os.environ["ALLOWED_CHAT_ID"])
 
-os.makedirs("logs", exist_ok=True)
+os.makedirs(".logs", exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
@@ -125,14 +125,15 @@ def main():
     app.add_error_handler(error_handler)
 
     webhook_url = os.environ.get("WEBHOOK_URL")
-    if webhook_url:
-        port = int(os.environ.get("PORT", 8080))
-        log.info("bot mulai webhook di port %s", port)
+    port = os.environ.get("PORT")
+    if webhook_url or port:
+        listen_port = int(port or 8080)
+        log.info("bot mulai webhook di port %s", listen_port)
         app.run_webhook(
             listen="0.0.0.0",
-            port=port,
+            port=listen_port,
             url_path=TOKEN,
-            webhook_url=f"{webhook_url.rstrip('/')}/{TOKEN}",
+            webhook_url=f"{webhook_url.rstrip('/')}/{TOKEN}" if webhook_url else None,
         )
     else:
         log.info("bot mulai polling")
