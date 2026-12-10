@@ -12,6 +12,7 @@ env:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: ENV_VARS
     steps:
       - uses: actions/checkout@v4
 
@@ -32,23 +33,19 @@ jobs:
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> $GITHUB_ENV
 
-      - name: Prepare env.yaml from ENV_VARS secret
+      - name: Prepare env.yaml from ENV_VARS environment secrets
         env:
-          ENV_VARS: ${{ secrets.ENV_VARS }}
+          SECRETS_JSON: ${{ toJSON(secrets) }}
         run: |
           python3 -c '
           import os, json, sys
-          lines = {}
-          for line in os.environ.get("ENV_VARS", "").splitlines():
-              line = line.strip()
-              if not line or line.startswith("#") or "=" not in line:
-                  continue
-              k, v = line.split("=", 1)
-              lines[k.strip()] = v.strip().strip("\x27\"")
-          if not lines:
-              sys.exit("ERROR: Secret ENV_VARS kosong atau tidak berformat KEY=VALUE")
+          data = json.loads(os.environ["SECRETS_JSON"])
+          skip = {"GITHUB_TOKEN", "GCP_PROJECT_ID", "GCP_SA_KEY", "ENV_VARS"}
+          env_vars = {k: str(v) for k, v in data.items() if k not in skip and v}
+          if not env_vars:
+              sys.exit("ERROR: Tidak ada secret di environment ENV_VARS")
           with open("env.yaml", "w") as f:
-              json.dump(lines, f)
+              json.dump(env_vars, f)
           '
 
       - name: Deploy to Cloud Run (Always Free)
