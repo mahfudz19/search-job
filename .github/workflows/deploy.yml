@@ -37,17 +37,18 @@ jobs:
           ENV_VARS: ${{ secrets.ENV_VARS }}
         run: |
           python3 -c '
-          import os, json
+          import os, json, sys
           lines = {}
-          for line in os.environ["ENV_VARS"].splitlines():
+          for line in os.environ.get("ENV_VARS", "").splitlines():
               line = line.strip()
               if not line or line.startswith("#") or "=" not in line:
                   continue
               k, v = line.split("=", 1)
               lines[k.strip()] = v.strip().strip("\x27\"")
+          if not lines:
+              sys.exit("ERROR: Secret ENV_VARS kosong atau tidak berformat KEY=VALUE")
           with open("env.yaml", "w") as f:
-              for k, v in lines.items():
-                  f.write(f"{k}: {json.dumps(v)}\n")
+              json.dump(lines, f)
           '
 
       - name: Deploy to Cloud Run (Always Free)
