@@ -133,7 +133,7 @@ def main():
             listen="0.0.0.0",
             port=listen_port,
             url_path=TOKEN,
-            webhook_url=f"{webhook_url.rstrip('/')}/{TOKEN}" if webhook_url else None,
+            webhook_url=f"{webhook_url.rstrip('/')}/{TOKEN}" if webhook_url else f"https://example.com/{TOKEN}",
         )
     else:
         log.info("bot mulai polling")
