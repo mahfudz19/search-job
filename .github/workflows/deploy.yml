@@ -41,7 +41,7 @@ jobs:
           import os, json, sys
           data = json.loads(os.environ["SECRETS_JSON"])
           skip = {"GITHUB_TOKEN", "GCP_PROJECT_ID", "GCP_SA_KEY", "ENV_VARS"}
-          env_vars = {k: str(v) for k, v in data.items() if k not in skip and v}
+          env_vars = {k: str(v).strip() for k, v in data.items() if k not in skip and v}
           if not env_vars:
               sys.exit("ERROR: Tidak ada secret di environment ENV_VARS")
           with open("env.yaml", "w") as f:
