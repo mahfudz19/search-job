@@ -35,7 +35,7 @@ pydantic_core==2.50.5
 Pygments==2.21.0
 pymongo==4.20.2
 python-dotenv==1.2.4
-python-telegram-bot==22.8
+python-telegram-bot[webhooks]==22.8
 PyYAML==6.0.4
 regex==2026.12.2
 rich==15.0.0
