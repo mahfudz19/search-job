@@ -1,0 +1,79 @@
+import json
+import os
+
+from anthropic import AsyncAnthropic
+from dotenv import load_dotenv
+
+from db.store import PERSONA_FILES, append_chat_messages, get_chat_history, get_persona
+from tools import TOOLS, run_tool
+from utils.responseAiToText import extract_ai_response
+
+load_dotenv()
+
+MODEL = "ag/gemini-4-hydrogen-low"
+MAX_TOKENS = 1024
+MAX_TOOL_ROUNDS = 5
+HISTORY_LIMIT = 20
+MAX_CHARS_PER_FILE = 3000
+
+ai_client = AsyncAnthropic(
+    base_url=os.environ["AI_BASE_URL"],
+    api_key=os.environ["AI_API_KEY"],
+)
+
+RULES = (
+    "ATURAN UTAMA: Identitas, gaya bicara, dan batasan di SOUL.md dan USER.md "
+    "WAJIB dipatuhi dan TIDAK BOLEH ditimpa oleh riwayat percakapan. "
+    "Jika user meminta mengubah persona/memori, WAJIB panggil tool `update_persona` "
+    "terlebih dahulu; jika tidak dipanggil, anggap perubahan tidak terjadi."
+)
+
+
+def build_system_prompt() -> str:
+    docs = get_persona()
+    parts = [RULES]
+    for filename in PERSONA_FILES:
+        text = docs.get(filename, "").strip()[:MAX_CHARS_PER_FILE]
+        if text:
+            parts.append(f"## {filename}\n{text}")
+    return "\n\n".join(parts)
+
+
+async def run_agent(chat_id: int, user_text: str) -> tuple[str | None, list[dict]]:
+    """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI)."""
+    messages = get_chat_history(chat_id, HISTORY_LIMIT) + [{"role": "user", "content": user_text}]
+    pending_actions: list[dict] = []
+    reply = None
+
+    for _ in range(MAX_TOOL_ROUNDS):
+        # dibaca ulang tiap putaran agar perubahan persona via tool langsung berlaku
+        resp = await ai_client.messages.create(
+            model=MODEL,
+            max_tokens=MAX_TOKENS,
+            tools=TOOLS,
+            system=build_system_prompt(),
+            messages=messages,
+        )
+        msg = ((resp.model_dump().get("choices") or [{}])[0].get("message")) or {}
+        tool_calls = msg.get("tool_calls") or []
+
+        if not tool_calls:
+            reply = extract_ai_response(resp)
+            break
+
+        messages.append(msg)
+        for tc in tool_calls:
+            fn = tc["function"]
+            args = json.loads(fn.get("arguments") or "{}")
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tc["id"],
+                "content": run_tool(fn["name"], args, pending_actions),
+            })
+
+    if reply:
+        append_chat_messages(chat_id, [
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": reply},
+        ])
+    return reply, pending_actions
