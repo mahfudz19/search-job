@@ -62,6 +62,7 @@ jobs:
             --env-vars-file env.yaml
 
       - name: Cleanup old images in Artifact Registry
+        continue-on-error: true
         if: success()
         run: |
           REPO="${{ env.REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/cloud-run-source-deploy/${{ env.SERVICE_NAME }}"
