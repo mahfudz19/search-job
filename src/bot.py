@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 
@@ -15,6 +16,7 @@ from telegram.ext import (
 
 from agent import run_agent
 from db.store import get_jobs, save_persona, set_job_status
+from tools.email import discard_draft, send_draft
 
 load_dotenv()
 
@@ -74,6 +76,20 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     action, job_id = query.data.split(":", 1)
+    if action in ("send", "drop"):
+        try:
+            if action == "send":
+                await asyncio.to_thread(send_draft, job_id)
+                note = "✅ Email terkirim."
+            else:
+                await asyncio.to_thread(discard_draft, job_id)
+                note = "🗑 Draft dibatalkan."
+        except Exception as e:
+            log.error("gagal %s draft %s: %s", action, job_id, e)
+            note = f"Gagal: {e}"
+        await query.edit_message_text(f"{query.message.text}\n\n{note}")
+        return
+
     status = {"ok": "approved", "no": "rejected"}[action]
 
     if set_job_status(job_id, status):
@@ -109,10 +125,11 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     reply, pending_actions = await run_agent(update.effective_chat.id, update.message.text)
     await update.message.reply_text(reply or "Maaf, tidak ada respons.")
     for item in pending_actions:
-        keyboard = InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Setuju", callback_data=f"ok:{item['job_id']}"),
-            InlineKeyboardButton("❌ Tolak", callback_data=f"no:{item['job_id']}"),
-        ]])
+        buttons = item.get("buttons") or [
+            ("✅ Setuju", f"ok:{item['job_id']}"),
+            ("❌ Tolak", f"no:{item['job_id']}"),
+        ]
+        keyboard = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) for t, d in buttons]])
         await update.message.reply_text(item["label"], reply_markup=keyboard)
 
 def main():

@@ -85,19 +85,26 @@ def _require(args: dict, *keys: str) -> str | None:
     return f"Field wajib kosong: {', '.join(missing)}" if missing else None
 
 
+def send_draft(draft_id: str) -> dict:
+    """Dipanggil tombol Kirim di bot (tanpa LLM); tool AI tidak bisa mengirim langsung."""
+    return _api("POST", "/drafts/send", body={"id": draft_id}) or {}
+
+def discard_draft(draft_id: str) -> None:
+    _api("DELETE", f"/drafts/{quote(draft_id, safe='')}")
+
 @tool(
     "gmail",
-    "Kelola Gmail: list, read, draft (buat/edit), send, atau delete (ke Trash). "
-    "WAJIB konfirmasi penerima, subjek, dan isi ke user (atau buat draft dulu) sebelum memanggil send atau delete.",
+    "Kelola Gmail: list, read, draft (buat/edit), atau delete (ke Trash). "
+    "Tidak bisa mengirim langsung: draft otomatis memunculkan tombol Kirim/Batal ke user, jadi cukup beri tahu user untuk menekan tombol.",
     {
-        "action": {"type": "string", "enum": ["list", "read", "draft", "send", "delete"]},
+        "action": {"type": "string", "enum": ["list", "read", "draft", "delete"]},
         "query": {"type": "string", "description": "Query Gmail, misal 'after:2026/12/01 before:2026/12/12', 'is:unread', 'from:hr@x.com' (untuk list)"},
         "limit": {"type": "integer", "description": "Jumlah maksimal email, default 10, maks 20 (untuk list)"},
         "message_id": {"type": "string", "description": "ID email (untuk read, delete)"},
-        "draft_id": {"type": "string", "description": "ID draft (opsional untuk edit draft atau kirim draft)"},
-        "to": {"type": "string", "description": "Email penerima (untuk draft/send)"},
-        "subject": {"type": "string", "description": "Subjek email (untuk draft/send)"},
-        "body": {"type": "string", "description": "Isi teks email (untuk draft/send)"},
+        "draft_id": {"type": "string", "description": "ID draft (opsional, untuk mengedit draft yang ada)"},
+        "to": {"type": "string", "description": "Email penerima (untuk draft)"},
+        "subject": {"type": "string", "description": "Subjek email (untuk draft)"},
+        "body": {"type": "string", "description": "Isi teks email (untuk draft)"},
     },
     ["action"],
 )
@@ -161,17 +168,12 @@ def _gmail(args, pending_actions):
             res = _api("PUT", f"/drafts/{quote(args['draft_id'], safe='')}", body=payload) or {}
         else:
             res = _api("POST", "/drafts", body=payload) or {}
-        return {"ok": True, "draft_id": res.get("id"), "message_id": (res.get("message") or {}).get("id")}
-
-    if action == "send":
-        if args.get("draft_id"):
-            res = _api("POST", "/drafts/send", body={"id": args["draft_id"]}) or {}
-        else:
-            if err := _require(args, "to", "subject", "body"):
-                return {"error": err}
-            raw = _build_raw(args["to"], args["subject"], args["body"])
-            res = _api("POST", "/messages/send", body={"raw": raw}) or {}
-        return {"ok": True, "id": res.get("id"), "threadId": res.get("threadId")}
+        draft_id = res.get("id")
+        pending_actions.append({
+            "label": f"Kirim email?\nKe: {args['to']}\nSubjek: {args['subject']}\n\n{args['body'][:500]}",
+            "buttons": [("📤 Kirim", f"send:{draft_id}"), ("🗑 Batal", f"drop:{draft_id}")],
+        })
+        return {"ok": True, "draft_id": draft_id, "note": "Tombol Kirim/Batal dikirim ke user. Jangan kirim sendiri, tunggu user."}
 
     if action == "delete":
         if err := _require(args, "message_id"):
