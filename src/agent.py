@@ -86,6 +86,11 @@ async def run_agent(chat_id: int, user_text: str) -> tuple[str | None, list[dict
                 "content": result,
             })
 
+        # tombol konfirmasi sudah siap: hentikan loop agar model tidak membuat draft/tombol ganda
+        if pending_actions:
+            reply = "Silakan pilih lewat tombol di bawah."
+            break
+
     if reply:
         append_chat_messages(chat_id, [
             {"role": "user", "content": user_text},
