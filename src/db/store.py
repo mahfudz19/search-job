@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from db.db import get_db
 
 PERSONA_FILES = ("SOUL.md", "USER.md", "MEMORY.md")
@@ -32,12 +33,16 @@ def set_job_status(job_id: str, status: str) -> bool:
 
 def get_chat_history(chat_id: int, limit: int = 20) -> list[dict]:
     doc = get_db()["chat_history"].find_one({"_id": chat_id}, {"messages": {"$slice": -limit}})
-    return doc.get("messages", []) if doc else []
+    if not doc:
+        return []
+    return [{"role": m["role"], "content": m["content"]} for m in doc.get("messages", [])]
 
 
 def append_chat_messages(chat_id: int, new_messages: list[dict], max_history: int = 20):
+    now = datetime.now(timezone.utc)
+    stamped = [{**m, "ts": now} for m in new_messages]
     get_db()["chat_history"].update_one(
         {"_id": chat_id},
-        {"$push": {"messages": {"$each": new_messages, "$slice": -max_history}}},
+        {"$push": {"messages": {"$each": stamped, "$slice": -max_history}}},
         upsert=True,
     )

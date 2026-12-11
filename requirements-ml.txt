@@ -1,0 +1,5 @@
+# Pipeline lowongan (get_job.match_jobs): bot + embedding model.
+--extra-index-url https://download.pytorch.org/whl/cpu
+-r requirements.txt
+numpy==2.5.5
+sentence-transformers==6.3.0

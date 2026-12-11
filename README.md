@@ -13,6 +13,10 @@ search-job/
     ├── extract_profile.py      # Ekstrak portfolio.md -> MongoDB (profile)
     ├── db/
     │   └── db.py               # Koneksi MongoDB
+    ├── tools/                  # Tool AI: __init__.py (registry), satu file per domain
+    │   ├── persona.py
+    │   ├── jobs.py
+    │   └── calendar.py
     ├── get_job/
     │   ├── dedupe_jobs.py      # Deduplikasi & filter umur lowongan
     │   ├── match_jobs.py       # Hitung kecocokan profil & simpan ke MongoDB (jobs)
@@ -32,6 +36,7 @@ search-job/
 
 2. Install dependensi dan register package lokal (`src/`):
    ```bash
+   pip install -r requirements-ml.txt  # bot saja: requirements.txt
    pip install -e .
    ```
 
