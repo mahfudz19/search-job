@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 
 from anthropic import AsyncAnthropic
@@ -11,6 +12,7 @@ from tools import TOOLS, run_tool
 from utils.responseAiToText import extract_ai_response
 
 load_dotenv()
+log = logging.getLogger("agent")
 
 MODEL = "ag/gemini-4-hydrogen-low"
 MAX_TOKENS = 1024
@@ -76,10 +78,12 @@ async def run_agent(chat_id: int, user_text: str) -> tuple[str | None, list[dict
         for tc in tool_calls:
             fn = tc["function"]
             args = json.loads(fn.get("arguments") or "{}")
+            result = run_tool(fn["name"], args, pending_actions)
+            log.info("tool %s %s -> %.200s", fn["name"], args, result)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc["id"],
-                "content": run_tool(fn["name"], args, pending_actions),
+                "content": result,
             })
 
     if reply:

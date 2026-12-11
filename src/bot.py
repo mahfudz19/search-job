@@ -86,7 +86,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
     if isinstance(context.error, NetworkError):
-        log.warning("Koneksi ke Telegram gagal: %s", context.error)
+        log.warning("Koneksi ke Telegram gagal: %r", context.error, exc_info=context.error)
         return
     log.error("Error saat memproses update: %s", context.error, exc_info=context.error)
 
