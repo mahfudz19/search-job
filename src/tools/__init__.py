@@ -35,4 +35,4 @@ def _dump(data) -> str:
     return json.dumps(data, default=str, ensure_ascii=False)
 
 # import di akhir: modul tool butuh `tool` yang sudah terdefinisi di atas
-from tools import persona, jobs, calendar, email  # noqa: E402,F401
+from tools import persona, jobs, calendar, email, schedule

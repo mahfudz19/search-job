@@ -52,10 +52,12 @@ def build_system_prompt() -> str:
     return "\n\n".join(parts)
 
 
-async def run_agent(chat_id: int, user_text: str) -> tuple[str | None, list[dict]]:
+async def run_agent(chat_id: int, user_text: str, use_history: bool = True) -> tuple[str | None, list[dict]]:
     """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI)."""
-    messages = get_chat_history(chat_id, HISTORY_LIMIT) + [{"role": "user", "content": user_text}]
+    history = get_chat_history(chat_id, HISTORY_LIMIT) if use_history else []
+    messages = history + [{"role": "user", "content": user_text}]
     pending_actions: list[dict] = []
+    seen_calls: set[str] = set()
     reply = None
 
     for _ in range(MAX_TOOL_ROUNDS):
@@ -78,8 +80,13 @@ async def run_agent(chat_id: int, user_text: str) -> tuple[str | None, list[dict
         for tc in tool_calls:
             fn = tc["function"]
             args = json.loads(fn.get("arguments") or "{}")
-            result = run_tool(fn["name"], args, pending_actions)
-            log.info("tool %s %s -> %.200s", fn["name"], args, result)
+            call_key = json.dumps({"n": fn["name"], "a": args}, sort_keys=True, ensure_ascii=False)
+            if call_key in seen_calls:
+                result = json.dumps({"note": "Sudah dijalankan barusan dengan argumen sama. Jangan panggil lagi, langsung balas ke user."})
+            else:
+                seen_calls.add(call_key)
+                result = run_tool(fn["name"], args, pending_actions)
+                log.info("tool %s %s -> %.200s", fn["name"], args, result)
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc["id"],
@@ -91,7 +98,7 @@ async def run_agent(chat_id: int, user_text: str) -> tuple[str | None, list[dict
             reply = "Silakan pilih lewat tombol di bawah."
             break
 
-    if reply:
+    if reply and use_history:
         append_chat_messages(chat_id, [
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": reply},

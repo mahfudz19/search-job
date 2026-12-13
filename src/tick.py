@@ -1,0 +1,74 @@
+import asyncio
+import logging
+import os
+import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
+
+from agent import run_agent
+from db.store import get_schedules, mark_schedule_run
+
+JAKARTA = ZoneInfo("Asia/Jakarta")
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_GRACE_SECONDS = 45 * 60
+log = logging.getLogger("tick")
+
+
+def _due_date(item: dict, now: datetime) -> str | None:
+    hh, mm = map(int, item["time"].split(":"))
+    days = item.get("days") or []
+    for delta in (0, 1):
+        d = now.date() - timedelta(days=delta)
+        run_date = d.strftime("%Y-%m-%d")
+        if item.get("last_run") == run_date:
+            continue
+        if days and _DAYS[d.weekday()] not in days:
+            continue
+        sched_dt = datetime(d.year, d.month, d.day, hh, mm, tzinfo=JAKARTA)
+        if 0 <= (now - sched_dt).total_seconds() <= _GRACE_SECONDS:
+            return run_date
+    return None
+
+
+async def run_due_schedules(force: bool = False, bot: Bot | None = None) -> int:
+    schedules = get_schedules(only_enabled=True)
+    if not schedules:
+        return 0
+
+    now = datetime.now(JAKARTA)
+    today = now.strftime("%Y-%m-%d")
+    due = [(s, today) for s in schedules] if force else [
+        (s, d) for s in schedules if (d := _due_date(s, now)) is not None
+    ]
+    if not due:
+        return 0
+
+    tg_bot = bot or Bot(token=os.environ["TELEGRAM_BOT_TOKEN"])
+    ran = 0
+    for item, run_date in due:
+        try:
+            reply, pending_actions = await run_agent(item["chat_id"], item["prompt"], use_history=False)
+            if reply:
+                await tg_bot.send_message(chat_id=item["chat_id"], text=reply)
+            for act in pending_actions:
+                buttons = act.get("buttons") or [
+                    ("✅ Setuju", f"ok:{act['job_id']}"),
+                    ("❌ Tolak", f"no:{act['job_id']}"),
+                ]
+                kb = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) for t, d in buttons]])
+                await tg_bot.send_message(chat_id=item["chat_id"], text=act["label"], reply_markup=kb)
+            mark_schedule_run(item["id"], run_date)
+            ran += 1
+        except Exception as e:
+            log.error("gagal jalankan schedule %s: %s", item.get("id"), e, exc_info=True)
+    return ran
+
+
+if __name__ == "__main__":
+    load_dotenv()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    count = asyncio.run(run_due_schedules(force="--force" in sys.argv))
+    log.info("tick selesai: %d jadwal dijalankan", count)
