@@ -156,6 +156,17 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
         log.warning("Koneksi ke Telegram gagal [%s]: %r", where, context.error)
         return
     log.error("Error saat memproses update: %s", context.error, exc_info=context.error)
+    if (
+        isinstance(update, Update)
+        and update.effective_chat
+        and update.effective_chat.id == ALLOWED_CHAT_ID
+        and update.effective_message
+    ):
+        msg = str(context.error).strip().splitlines()[0][:150]
+        try:
+            await update.effective_message.reply_text(f"⚠️ {type(context.error).__name__}: {msg}")
+        except Exception:
+            pass
 
 
 async def _reply(message, text: str, **kwargs):
