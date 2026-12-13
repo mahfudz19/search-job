@@ -16,9 +16,10 @@ from telegram.ext import (
     MessageHandler,
     filters,
 )
+from pathlib import Path
 
 from agent import run_agent
-from db.store import delete_schedule, get_jobs, get_schedules, save_persona, set_job_status, update_schedule
+from db.store import delete_schedule, get_jobs, get_schedules, set_job_status, update_schedule
 from tools.email import discard_draft, send_draft
 
 load_dotenv()
@@ -26,13 +27,15 @@ load_dotenv()
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 ALLOWED_CHAT_ID = int(os.environ["ALLOWED_CHAT_ID"])
 
-os.makedirs(".logs", exist_ok=True)
+LOG_DIR = Path(__file__).resolve().parent.parent / ".logs"
+LOG_DIR.mkdir(exist_ok=True)
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     handlers=[
         logging.StreamHandler(),
-        logging.FileHandler(".logs/bot.log", encoding="utf-8"),
+        logging.FileHandler(LOG_DIR / "bot.log", encoding="utf-8"),
     ],
 )
 logging.getLogger("httpx").setLevel(logging.WARNING)
