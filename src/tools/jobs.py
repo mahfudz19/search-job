@@ -1,4 +1,4 @@
-from db.store import get_jobs, get_profile
+from db.store import get_jobs
 from tools import tool
 
 @tool(
@@ -30,8 +30,3 @@ def _get_jobs(args, pending_actions):
         min_score=args.get("min_score", 0.0),
         limit=min(args.get("limit", 10), 20),
     )
-
-
-@tool("get_profile", "Ambil profil kandidat saat ini dari database.")
-def _get_profile(args, pending_actions):
-    return get_profile()

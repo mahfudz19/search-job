@@ -1,9 +1,9 @@
-from db.store import PERSONA_FILES, save_persona
-from tools import tool
+from db.persona import GLOBAL_FILES, PERSONA_FILES, save_persona
+from tools import get_tool_context, tool
 
 @tool(
     "update_persona",
-    "Perbarui file persona (SOUL.md, USER.md, atau MEMORY.md) saat user meminta mengubah karakter, info diri, atau mengingat sesuatu.",
+    "Perbarui file persona (SOUL.md khusus admin, USER.md atau MEMORY.md milik user) saat user meminta mengubah karakter, info diri, atau mengingat sesuatu.",
     {
         "filename": {"type": "string", "enum": list(PERSONA_FILES)},
         "content": {"type": "string", "description": "Teks baru yang akan ditambahkan atau menggantikan isi file"},
@@ -12,12 +12,17 @@ from tools import tool
     ["filename", "content"],
 )
 def _update_persona(args, pending_actions):
+    ctx = get_tool_context()
+    filename = args["filename"]
+    if filename in GLOBAL_FILES and ctx.get("role") != "admin":
+        return {"error": "Akses ditolak: hanya admin yang boleh mengubah SOUL.md"}
+
     mode = args.get("mode", "append")
-    if not save_persona(args["filename"], args["content"], mode):
-        return {"error": "File tidak diizinkan"}
+    if not save_persona(filename, args["content"], user_id=ctx.get("user_id"), mode=mode):
+        return {"error": "File tidak diizinkan atau user_id tidak tersedia"}
     return {
         "ok": True,
-        "file": args["filename"],
+        "file": filename,
         "mode": mode,
         "note": "Selesai. Jangan panggil update_persona lagi, langsung balas ke user.",
     }

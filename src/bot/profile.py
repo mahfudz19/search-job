@@ -1,0 +1,72 @@
+import logging
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
+
+from bot.auth import require_role
+from bot.chat import reply
+from db.users import get_user_by_telegram, update_user
+
+log = logging.getLogger(__name__)
+
+
+def _format_profile(user: dict) -> str:
+    google = user.get("google") or {}
+    google_text = f"Terhubung ({google.get('email', '-')})" if google else "Belum terhubung"
+    username = f"@{user['username']}" if user.get("username") else "-"
+    return (
+        f"Profil Akun\n"
+        f"• Nama: {user.get('name', '-')}\n"
+        f"• Username: {username}\n"
+        f"• Role: {user.get('role', 'user')}\n"
+        f"• Status: {user.get('status', '-')}\n"
+        f"• Limit Token/Hari: {user.get('daily_token_limit', 0):,}\n"
+        f"• Google: {google_text}"
+    )
+
+
+@require_role("admin", "user")
+async def profile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = get_user_by_telegram(update.effective_user.id)
+    if not user:
+        await reply(update.message, "Akun admin aktif (belum memiliki dokumen di koleksi users).")
+        return
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton("✏️ Ubah Nama", callback_data="prof:edit_name")]])
+    await reply(update.message, _format_profile(user), reply_markup=kb)
+
+
+@require_role("admin", "user")
+async def on_profile_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    action = query.data.split(":", 1)[1]
+    if action == "edit_name":
+        context.user_data["prof_step"] = "awaiting_name"
+        await query.edit_message_text("Masukkan nama baru kamu (ketik dan kirim):")
+
+
+async def handle_profile_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Tangani input ubah nama dari /profile. Return True jika pesan sudah ditangani."""
+    if context.user_data.get("prof_step") != "awaiting_name":
+        return False
+    if update.message is None or update.effective_user is None:
+        return False
+
+    name = (update.message.text or "").strip()
+    if not name or len(name) > 60:
+        await reply(update.message, "Nama harus 1–60 karakter. Coba ketik lagi:")
+        return True
+
+    context.user_data.pop("prof_step", None)
+    user = get_user_by_telegram(update.effective_user.id)
+    if not user or not update_user(user["_id"], name=name):
+        await reply(update.message, "Gagal mengubah nama: akun tidak ditemukan.")
+        return True
+
+    await reply(update.message, f"Nama berhasil diubah menjadi: {name}")
+    return True
+
+
+def register(app: Application) -> None:
+    app.add_handler(CommandHandler("profile", profile_cmd))
+    app.add_handler(CallbackQueryHandler(on_profile_button, pattern=r"^prof:"))

@@ -50,7 +50,7 @@ async def run_due_schedules(force: bool = False, bot: Bot | None = None) -> int:
     ran = 0
     for item, run_date in due:
         try:
-            reply, pending_actions = await run_agent(item["chat_id"], item["prompt"], use_history=False)
+            reply, pending_actions = await run_agent(str(item["chat_id"]), item["prompt"], use_history=False)
             if reply:
                 await tg_bot.send_message(chat_id=item["chat_id"], text=reply)
             for act in pending_actions:

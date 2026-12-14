@@ -7,8 +7,9 @@ from dotenv import load_dotenv
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from db.store import PERSONA_FILES, append_chat_messages, get_chat_history, get_persona
-from tools import TOOLS, run_tool
+from db.history import append_chat_messages, get_chat_history
+from db.persona import PERSONA_FILES, get_persona
+from tools import get_tools, run_tool
 from utils.responseAiToText import extract_ai_response
 
 load_dotenv()
@@ -41,8 +42,8 @@ def now_text() -> str:
             f"pukul {now:%H:%M} WIB")
 
 
-def build_system_prompt() -> str:
-    docs = get_persona()
+def build_system_prompt(user_id: str | None = None) -> str:
+    docs = get_persona(user_id)
     parts = [RULES]
     for filename in PERSONA_FILES:
         text = docs.get(filename, "").strip()[:MAX_CHARS_PER_FILE]
@@ -52,28 +53,36 @@ def build_system_prompt() -> str:
     return "\n\n".join(parts)
 
 
-async def run_agent(chat_id: int, user_text: str, use_history: bool = True) -> tuple[str | None, list[dict]]:
+async def run_agent(
+    user_id: str,
+    user_text: str,
+    use_history: bool = True,
+    role: str | None = None,
+) -> tuple[str | None, list[dict]]:
     """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI)."""
-    history = get_chat_history(chat_id, HISTORY_LIMIT) if use_history else []
+    history = get_chat_history(user_id, HISTORY_LIMIT) if use_history else []
     messages = history + [{"role": "user", "content": user_text}]
     pending_actions: list[dict] = []
     seen_calls: set[str] = set()
     reply = None
+    allowed_tools = get_tools(role)
 
     for _ in range(MAX_TOOL_ROUNDS):
         # dibaca ulang tiap putaran agar perubahan persona via tool langsung berlaku
         resp = await ai_client.messages.create(
             model=MODEL,
             max_tokens=MAX_TOKENS,
-            tools=TOOLS,
-            system=build_system_prompt(),
+            tools=allowed_tools,
+            system=build_system_prompt(user_id),
             messages=messages,
         )
         msg = ((resp.model_dump().get("choices") or [{}])[0].get("message")) or {}
         tool_calls = msg.get("tool_calls") or []
 
         if not tool_calls:
-            reply = extract_ai_response(resp)
+            reply = (extract_ai_response(resp) or "").strip() or None
+            if reply is None:
+                log.warning("AI mengembalikan respons kosong: %s", resp.model_dump())
             break
 
         messages.append(msg)
@@ -85,7 +94,7 @@ async def run_agent(chat_id: int, user_text: str, use_history: bool = True) -> t
                 result = json.dumps({"note": "Sudah dijalankan barusan dengan argumen sama. Jangan panggil lagi, langsung balas ke user."})
             else:
                 seen_calls.add(call_key)
-                result = run_tool(fn["name"], args, pending_actions)
+                result = run_tool(fn["name"], args, pending_actions, role=role, user_id=user_id)
                 log.info("tool %s %s -> %.200s", fn["name"], args, result)
             messages.append({
                 "role": "tool",
@@ -98,8 +107,19 @@ async def run_agent(chat_id: int, user_text: str, use_history: bool = True) -> t
             reply = "Silakan pilih lewat tombol di bawah."
             break
 
+    if reply is None and not pending_actions:
+        resp = await ai_client.messages.create(
+            model=MODEL,
+            max_tokens=MAX_TOKENS,
+            system=build_system_prompt(user_id),
+            messages=messages,
+        )
+        reply = (extract_ai_response(resp) or "").strip() or None
+        if reply is None:
+            log.warning("AI tidak memberi teks setelah %d putaran tool: %s", MAX_TOOL_ROUNDS, resp.model_dump())
+
     if reply and use_history:
-        append_chat_messages(chat_id, [
+        append_chat_messages(user_id, [
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": reply},
         ])

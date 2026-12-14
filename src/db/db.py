@@ -9,6 +9,10 @@ _client = None
 
 
 def ensure_indexes(db):
+    db["users"].create_index("telegram_id", unique=True, sparse=True)
+    db["users"].create_index("status")
+    db["chat_history"].create_index("user_id", unique=True)
+    db["persona"].create_index([("user_id", 1), ("name", 1)], unique=True)
     db["jobs"].create_index("id", unique=True)
     db["jobs"].create_index("status")
     db["jobs"].create_index([("title_key", 1), ("company_key", 1)])
