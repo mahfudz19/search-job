@@ -17,13 +17,14 @@ from utils.responseAiToText import extract_ai_response, extract_ai_usage
 load_dotenv()
 log = logging.getLogger("agent")
 
-MODEL = "ag/gemini-4-hydrogen-low"
+MODEL = os.environ.get("AI_STT_MODEL")
 MAX_TOKENS = 1024
 MAX_TOOL_ROUNDS = 5
 HISTORY_LIMIT = 20
 MAX_CHARS_PER_FILE = 3000
 MIN_TURN_TOKENS = 1_000
 LOW_QUOTA_WARN = 5_000
+IMAGE_CHARS = 4_000
 
 ai_client = AsyncAnthropic(
     base_url=os.environ["AI_BASE_URL"],
@@ -59,6 +60,13 @@ def build_system_prompt(user_id: str | None = None, has_google: bool = True) -> 
     return "\n\n".join(parts)
 
 
+def _size(messages: list) -> int:
+    # ponytail: base64 gambar tidak dihitung sebagai teks; tiap gambar ~1000 token. skipped: hitung token gambar akurat.
+    images = [b for m in messages if isinstance(m.get("content"), list)
+              for b in m["content"] if b.get("type") == "image"]
+    media = sum(len(b["source"]["data"]) for b in images)
+    return len(json.dumps(messages, ensure_ascii=False)) - media + IMAGE_CHARS * len(images)
+
 def _record_usage(user_id: str, resp, req_chars: int = 0, out_chars: int = 0) -> int:
     inp, out = extract_ai_usage(resp, req_chars=req_chars, out_chars=out_chars)
     add_usage(user_id, inp, out)
@@ -71,8 +79,10 @@ async def run_agent(
     use_history: bool = True,
     role: str | None = None,
     chat_id: int | None = None,
+    history_text: str | None = None,
 ) -> tuple[str | None, list[dict]]:
-    """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI)."""
+    """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI).
+    user_text bisa str atau list blok konten (gambar); history_text dipakai sebagai gantinya di riwayat."""
     user = get_user(user_id)
     limit = int((user or {}).get("daily_token_limit") or DEFAULT_DAILY_TOKEN_LIMIT)
     used = 0
@@ -100,7 +110,7 @@ async def run_agent(
             messages=messages,
         )
         msg = ((resp.model_dump().get("choices") or [{}])[0].get("message")) or {}
-        req_chars = len(sys_prompt) + len(json.dumps(messages, ensure_ascii=False)) + len(json.dumps(allowed_tools))
+        req_chars = len(sys_prompt) + _size(messages) + len(json.dumps(allowed_tools))
         out_chars = len(json.dumps(msg, ensure_ascii=False))
         used += _record_usage(user_id, resp, req_chars=req_chars, out_chars=out_chars)
         tool_calls = msg.get("tool_calls") or []
@@ -145,14 +155,14 @@ async def run_agent(
             messages=messages,
         )
         reply = (extract_ai_response(resp) or "").strip() or None
-        req_chars = len(sys_prompt) + len(json.dumps(messages, ensure_ascii=False))
+        req_chars = len(sys_prompt) + _size(messages)
         used += _record_usage(user_id, resp, req_chars=req_chars, out_chars=len(reply or ""))
         if reply is None:
             log.warning("AI tidak memberi teks setelah %d putaran tool: %s", MAX_TOOL_ROUNDS, resp.model_dump())
 
     if reply and use_history:
         append_chat_messages(user_id, [
-            {"role": "user", "content": user_text},
+            {"role": "user", "content": history_text or (user_text if isinstance(user_text, str) else "[lampiran]")},
             {"role": "assistant", "content": reply},
         ])
     if reply and role != "admin" and (limit - used) < LOW_QUOTA_WARN:

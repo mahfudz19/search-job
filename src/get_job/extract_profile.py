@@ -1,7 +1,5 @@
 import hashlib
-import json
 import os
-import sys
 from pathlib import Path
 from typing import Literal
 
@@ -14,7 +12,7 @@ from db.db import get_db
 
 load_dotenv()
 
-MODEL_NAME = "ag/gemini-4-hydrogen-low"
+MODEL_NAME = os.environ.get("AI_STT_MODEL")
 
 
 # 1. Definisikan struktur JSON yang wajib dipenuhi (untuk validasi)

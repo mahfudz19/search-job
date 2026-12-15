@@ -44,6 +44,10 @@ search-job/
    ```env
    AI_API_KEY=isi-api-key-anda
    AI_BASE_URL=http://localhost:20128
+   AI_STT_MODEL=isi-model-speech-to-text-di-9router   # wajib untuk voice note/audio
+   # opsional: arahkan STT langsung ke stt-whisper (lokal: http://127.0.0.1:8081), kosong = lewat 9router
+   STT_BASE_URL=
+   STT_API_KEY=
    MONGODB_URL=isi-mongodb-uri-anda
    ADZUNA_APP_ID=isi-app-id-adzuna
    ADZUNA_APP_KEY=isi-app-key-adzuna
