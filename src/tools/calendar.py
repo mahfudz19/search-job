@@ -1,35 +1,14 @@
 import json
 import os
-import time
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from tools import tool
+from tools import get_tool_context, tool
+from utils.google_oauth import get_access_token
 
-_TOKEN_CACHE = {"token": None, "expires_at": 0.0}
 _CALENDAR_ID = os.environ.get("GOOGLE_CALENDAR_ID", "primary")
 _BASE_URL = f"https://www.googleapis.com/calendar/v3/calendars/{quote(_CALENDAR_ID, safe='')}/events"
-
-
-def _access_token() -> str:
-    if _TOKEN_CACHE["token"] and time.time() < _TOKEN_CACHE["expires_at"]:
-        return _TOKEN_CACHE["token"]
-
-    data = urlencode({
-        "client_id": os.environ["GOOGLE_CLIENT_ID"],
-        "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-        "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
-        "grant_type": "refresh_token",
-    }).encode()
-
-    req = Request("https://oauth2.googleapis.com/token", data=data, method="POST")
-    with urlopen(req, timeout=10) as resp:
-        res = json.loads(resp.read())
-
-    _TOKEN_CACHE["token"] = res["access_token"]
-    _TOKEN_CACHE["expires_at"] = time.time() + res.get("expires_in", 3600) - 60
-    return _TOKEN_CACHE["token"]
 
 
 def _api(method: str, path: str = "", params: dict | None = None, body: dict | None = None) -> dict | None:
@@ -37,7 +16,8 @@ def _api(method: str, path: str = "", params: dict | None = None, body: dict | N
     if params:
         url = f"{url}?{urlencode(params)}"
 
-    headers = {"Authorization": f"Bearer {_access_token()}"}
+    uid = get_tool_context().get("user_id")
+    headers = {"Authorization": f"Bearer {get_access_token(uid)}"}
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -69,6 +49,10 @@ def _api(method: str, path: str = "", params: dict | None = None, body: dict | N
 )
 def _calendar(args, pending_actions):
     action = args["action"]
+    scopes = get_tool_context().get("scopes")
+    if scopes is not None and action in ("create", "delete"):
+        if "https://www.googleapis.com/auth/calendar.events" not in scopes:
+            return {"error": "Izin Calendar hanya baca saja. Kirim /login dan pilih Akses Penuh untuk mengubah agenda."}
 
     if action == "list":
         params = {

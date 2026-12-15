@@ -1,45 +1,30 @@
 import base64
 import json
-import os
-import time
 from email.message import EmailMessage
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from tools import tool
+from tools import get_tool_context, tool
+from utils.google_oauth import get_access_token
 
-_TOKEN_CACHE = {"token": None, "expires_at": 0.0}
 _BASE_URL = "https://gmail.googleapis.com/gmail/v1/users/me"
 _MAX_BODY_CHARS = 3000
 
 
-def _access_token() -> str:
-    if _TOKEN_CACHE["token"] and time.time() < _TOKEN_CACHE["expires_at"]:
-        return _TOKEN_CACHE["token"]
-
-    data = urlencode({
-        "client_id": os.environ["GOOGLE_CLIENT_ID"],
-        "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
-        "refresh_token": os.environ["GOOGLE_REFRESH_TOKEN"],
-        "grant_type": "refresh_token",
-    }).encode()
-
-    req = Request("https://oauth2.googleapis.com/token", data=data, method="POST")
-    with urlopen(req, timeout=10) as resp:
-        res = json.loads(resp.read())
-
-    _TOKEN_CACHE["token"] = res["access_token"]
-    _TOKEN_CACHE["expires_at"] = time.time() + res.get("expires_in", 3600) - 60
-    return _TOKEN_CACHE["token"]
-
-
-def _api(method: str, path: str, params: list[tuple[str, str]] | dict | None = None, body: dict | None = None) -> dict | None:
+def _api(
+    method: str,
+    path: str,
+    params: list[tuple[str, str]] | dict | None = None,
+    body: dict | None = None,
+    user_id: str | None = None,
+) -> dict | None:
     url = f"{_BASE_URL}{path}"
     if params:
         url = f"{url}?{urlencode(params, doseq=True)}"
 
-    headers = {"Authorization": f"Bearer {_access_token()}"}
+    uid = user_id if user_id is not None else get_tool_context().get("user_id")
+    headers = {"Authorization": f"Bearer {get_access_token(uid)}"}
     data = None
     if body is not None:
         headers["Content-Type"] = "application/json"
@@ -85,12 +70,12 @@ def _require(args: dict, *keys: str) -> str | None:
     return f"Field wajib kosong: {', '.join(missing)}" if missing else None
 
 
-def send_draft(draft_id: str) -> dict:
+def send_draft(draft_id: str, user_id: str | None = None) -> dict:
     """Dipanggil tombol Kirim di bot (tanpa LLM); tool AI tidak bisa mengirim langsung."""
-    return _api("POST", "/drafts/send", body={"id": draft_id}) or {}
+    return _api("POST", "/drafts/send", body={"id": draft_id}, user_id=user_id) or {}
 
-def discard_draft(draft_id: str) -> None:
-    _api("DELETE", f"/drafts/{quote(draft_id, safe='')}")
+def discard_draft(draft_id: str, user_id: str | None = None) -> None:
+    _api("DELETE", f"/drafts/{quote(draft_id, safe='')}", user_id=user_id)
 
 @tool(
     "gmail",
@@ -110,6 +95,15 @@ def discard_draft(draft_id: str) -> None:
 )
 def _gmail(args, pending_actions):
     action = args["action"]
+    scopes = get_tool_context().get("scopes")
+    if scopes is not None:
+        if action == "draft" and not (
+            "https://www.googleapis.com/auth/gmail.compose" in scopes
+            or "https://www.googleapis.com/auth/gmail.modify" in scopes
+        ):
+            return {"error": "Izin Gmail hanya baca saja. Kirim /login dan pilih Akses Penuh untuk membuat draft."}
+        if action == "delete" and "https://www.googleapis.com/auth/gmail.modify" not in scopes:
+            return {"error": "Izin Gmail tidak mencakup hapus email. Kirim /login dan pilih Akses Penuh."}
 
     if action == "list":
         params: dict[str, str | int] = {"maxResults": min(args.get("limit", 10), 20)}

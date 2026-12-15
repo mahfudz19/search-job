@@ -8,12 +8,16 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 from bot.chat import reply
 from db.users import (
     Role,
+    clear_google_tokens,
     create_pending_telegram_user,
+    ensure_admin_telegram_user,
+    get_google_refresh_token,
     get_user,
     get_user_by_telegram,
     is_approved_telegram,
     set_user_status,
 )
+from utils.google_oauth import build_auth_url, clear_token_cache, decrypt_token, revoke_token
 
 log = logging.getLogger(__name__)
 
@@ -24,6 +28,8 @@ _HELP_TEXT = (
     "• /lowongan — lihat 5 lowongan baru\n"
     "• /jadwal — lihat, pause, atau hapus jadwal otomatis\n"
     "• /profile — lihat & ubah profil akun\n"
+    "• /login — hubungkan akun Google (Gmail & Calendar)\n"
+    "• /logout — putus koneksi akun Google\n"
     "• /help — tampilkan daftar perintah ini\n\n"
     "Atau kirim chat biasa untuk:\n"
     "• Cek / tambah / hapus agenda Google Calendar\n"
@@ -235,9 +241,64 @@ async def on_approval_button(update: Update, context: ContextTypes.DEFAULT_TYPE)
             log.warning("gagal kirim notif approval ke %s: %s", tg_id, e)
 
 
+def login_preset_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("🔒 Baca Saja", callback_data="glogin:read"),
+        InlineKeyboardButton("✏️ Akses Penuh", callback_data="glogin:full"),
+    ]])
+
+
+@require_role("admin", "user")
+async def login_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await reply(update.message, "Pilih tingkat akses Google (Gmail & Calendar):", reply_markup=login_preset_keyboard())
+
+
+@require_role("admin", "user")
+async def on_login_preset(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    preset = query.data.split(":", 1)[1]
+
+    tg_user = query.from_user
+    user = get_user_by_telegram(tg_user.id)
+    if not user and tg_user.id == ALLOWED_CHAT_ID:
+        user = ensure_admin_telegram_user(tg_user.id, tg_user.username or "", tg_user.full_name or "Admin")
+    if not user:
+        await query.edit_message_text("Akun tidak ditemukan.")
+        return
+
+    url = build_auth_url(user["_id"], preset=preset)
+    label = "Baca Saja" if preset == "read" else "Akses Penuh"
+    kb = InlineKeyboardMarkup([[InlineKeyboardButton(f"🔗 Login Google ({label})", url=url)]])
+    await query.edit_message_text("Klik tombol di bawah untuk menghubungkan akun Google kamu:", reply_markup=kb)
+
+
+@require_role("admin", "user")
+async def logout_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = get_user_by_telegram(update.effective_user.id)
+    if not user:
+        await reply(update.message, "Akun Google belum terhubung.")
+        return
+    enc = get_google_refresh_token(user["_id"])
+    if not enc:
+        await reply(update.message, "Akun Google belum terhubung.")
+        return
+
+    try:
+        revoke_token(decrypt_token(enc))
+    except Exception:
+        pass
+    clear_google_tokens(user["_id"])
+    clear_token_cache(user["_id"])
+    await reply(update.message, "✅ Akun Google berhasil diputus.")
+
+
 def register(app: Application) -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(CommandHandler("login", login_cmd))
+    app.add_handler(CommandHandler("logout", logout_cmd))
+    app.add_handler(CallbackQueryHandler(on_login_preset, pattern=r"^glogin:"))
     app.add_handler(CallbackQueryHandler(on_register_button, pattern=r"^reg:"))
     app.add_handler(CallbackQueryHandler(on_register_send, pattern=r"^reg_send:"))
     app.add_handler(CallbackQueryHandler(on_approval_button, pattern=r"^(uok|uno):"))

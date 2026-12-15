@@ -89,6 +89,28 @@ def create_pending_telegram_user(telegram_id: int, username: str, name: str) -> 
     return _serialize(doc) if res.upserted_id is not None else None
 
 
+def ensure_admin_telegram_user(telegram_id: int, username: str, name: str) -> UserDoc:
+    """Pastikan admin memiliki dokumen di koleksi users (untuk simpan token Google, dll)."""
+    existing = get_user_by_telegram(telegram_id)
+    if existing:
+        return existing
+    now = datetime.now(timezone.utc)
+    doc = {
+        "_id": ObjectId(),
+        "telegram_id": telegram_id,
+        "username": username,
+        "name": name,
+        "status": "approved",
+        "role": "admin",
+        "google": None,
+        "daily_token_limit": DEFAULT_DAILY_TOKEN_LIMIT,
+        "created_at": now,
+        "approved_at": now,
+    }
+    _col().insert_one(doc)
+    return _serialize(doc)  # type: ignore[return-value]
+
+
 def set_user_status(user_id: str, status: Status) -> bool:
     oid = _oid(user_id)
     if oid is None:
@@ -169,6 +191,14 @@ def get_google_refresh_token(user_id: str) -> str | None:
         return None
     doc = _col().find_one({"_id": oid}, {"google.refresh_token_enc": 1})
     return (doc or {}).get("google", {}).get("refresh_token_enc") if doc and doc.get("google") else None
+
+
+def get_google_scopes(user_id: str) -> list[str]:
+    oid = _oid(user_id)
+    if oid is None:
+        return []
+    doc = _col().find_one({"_id": oid}, {"google.scopes": 1})
+    return (doc or {}).get("google", {}).get("scopes", []) if doc and doc.get("google") else []
 
 
 def clear_google_tokens(user_id: str) -> bool:

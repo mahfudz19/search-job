@@ -1,5 +1,6 @@
 # Bot (Cloud Run). Jaga tetap ringan: jangan tambah library ML di sini.
 anthropic==2.17.0
+cryptography>=44.0.0
 pymongo==4.20.2
 python-dotenv==1.2.4
 python-telegram-bot[webhooks]==22.8

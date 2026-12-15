@@ -9,7 +9,7 @@ from telegram.error import NetworkError
 from telegram.ext import Application, ContextTypes
 
 from bot import auth, chat, jobs, profile, schedules
-from bot.server import serve_webhook
+from bot.server import serve_http
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 
@@ -55,9 +55,9 @@ def main():
     app.add_error_handler(error_handler)
 
     webhook_url = os.environ.get("WEBHOOK_URL")
-    port = os.environ.get("PORT")
-    if webhook_url or port:
-        asyncio.run(serve_webhook(app, TOKEN, int(port or 8080), webhook_url))
+    port = int(os.environ.get("PORT") or 8080)
+    if webhook_url or os.environ.get("OAUTH_REDIRECT_URI") or os.environ.get("PORT"):
+        asyncio.run(serve_http(app, TOKEN, port, webhook_url))
     else:
         log.info("bot mulai polling")
         app.run_polling()

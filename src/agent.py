@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 from db.history import append_chat_messages, get_chat_history
 from db.persona import PERSONA_FILES, get_persona
+from db.users import get_google_scopes
 from tools import get_tools, run_tool
 from utils.responseAiToText import extract_ai_response
 
@@ -42,13 +43,15 @@ def now_text() -> str:
             f"pukul {now:%H:%M} WIB")
 
 
-def build_system_prompt(user_id: str | None = None) -> str:
+def build_system_prompt(user_id: str | None = None, has_google: bool = True) -> str:
     docs = get_persona(user_id)
     parts = [RULES]
     for filename in PERSONA_FILES:
         text = docs.get(filename, "").strip()[:MAX_CHARS_PER_FILE]
         if text:
             parts.append(f"## {filename}\n{text}")
+    if not has_google:
+        parts.append("Akun Google user belum terhubung. Jika user meminta akses email/Gmail/kalender, arahkan untuk mengirim /login.")
     parts.append(f"Waktu sekarang: {now_text()}.")
     return "\n\n".join(parts)
 
@@ -65,7 +68,8 @@ async def run_agent(
     pending_actions: list[dict] = []
     seen_calls: set[str] = set()
     reply = None
-    allowed_tools = get_tools(role)
+    scopes = get_google_scopes(user_id)
+    allowed_tools = get_tools(role, scopes=scopes)
 
     for _ in range(MAX_TOOL_ROUNDS):
         # dibaca ulang tiap putaran agar perubahan persona via tool langsung berlaku
@@ -73,7 +77,7 @@ async def run_agent(
             model=MODEL,
             max_tokens=MAX_TOKENS,
             tools=allowed_tools,
-            system=build_system_prompt(user_id),
+            system=build_system_prompt(user_id, has_google=bool(scopes)),
             messages=messages,
         )
         msg = ((resp.model_dump().get("choices") or [{}])[0].get("message")) or {}
@@ -94,7 +98,7 @@ async def run_agent(
                 result = json.dumps({"note": "Sudah dijalankan barusan dengan argumen sama. Jangan panggil lagi, langsung balas ke user."})
             else:
                 seen_calls.add(call_key)
-                result = run_tool(fn["name"], args, pending_actions, role=role, user_id=user_id)
+                result = run_tool(fn["name"], args, pending_actions, role=role, user_id=user_id, scopes=scopes)
                 log.info("tool %s %s -> %.200s", fn["name"], args, result)
             messages.append({
                 "role": "tool",
@@ -111,7 +115,7 @@ async def run_agent(
         resp = await ai_client.messages.create(
             model=MODEL,
             max_tokens=MAX_TOKENS,
-            system=build_system_prompt(user_id),
+            system=build_system_prompt(user_id, has_google=bool(scopes)),
             messages=messages,
         )
         reply = (extract_ai_response(resp) or "").strip() or None
