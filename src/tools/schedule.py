@@ -1,8 +1,7 @@
-import os
 import re
 
-from db.store import add_schedule, delete_schedule, get_schedules, update_schedule
-from tools import tool
+from db.schedules import add_schedule, delete_schedule, get_schedules, update_schedule
+from tools import get_tool_context, tool
 
 _VALID_DAYS = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 
@@ -36,15 +35,21 @@ def _normalize_time(val: str) -> str | None:
 )
 def _schedule(args, pending_actions):
     action = args["action"]
-    chat_id = int(os.environ["ALLOWED_CHAT_ID"])
+    ctx = get_tool_context()
+    user_id = ctx.get("user_id")
+    chat_id = ctx.get("chat_id")
+    if not user_id:
+        return {"error": "user_id tidak tersedia"}
 
     if action == "list":
         return {
-            "schedules": get_schedules(chat_id),
+            "schedules": get_schedules(user_id),
             "note": "Selesai. Jangan panggil schedule lagi dengan parameter sama, langsung balas ke user.",
         }
 
     if action == "create":
+        if chat_id is None:
+            return {"error": "chat_id tidak tersedia untuk membuat jadwal"}
         time_str = _normalize_time(str(args.get("time") or ""))
         if not time_str:
             return {"error": "Format time harus HH:MM (00:00-23:59)"}
@@ -55,7 +60,7 @@ def _schedule(args, pending_actions):
         bad_days = [d for d in days if d not in _VALID_DAYS]
         if bad_days:
             return {"error": f"Hari tidak valid: {', '.join(bad_days)}. Gunakan mon..sun"}
-        sid = add_schedule(chat_id, time_str, prompt, days)
+        sid = add_schedule(user_id, chat_id, time_str, prompt, days)
         return {
             "ok": True,
             "id": sid,
@@ -90,7 +95,7 @@ def _schedule(args, pending_actions):
             fields["enabled"] = bool(args["enabled"])
         if not fields:
             return {"error": "Tidak ada field yang diubah"}
-        if not update_schedule(sid, chat_id=chat_id, **fields):
+        if not update_schedule(sid, user_id, **fields):
             return {"error": "Jadwal tidak ditemukan"}
         return {"ok": True, "id": sid, "note": "Selesai. Jangan panggil schedule lagi, langsung balas ke user.", **fields}
 
@@ -98,7 +103,7 @@ def _schedule(args, pending_actions):
         sid = str(args.get("schedule_id") or "").strip()
         if not sid:
             return {"error": "Field schedule_id wajib diisi"}
-        if not delete_schedule(sid, chat_id=chat_id):
+        if not delete_schedule(sid, user_id):
             return {"error": "Jadwal tidak ditemukan"}
         return {"ok": True, "deleted": sid}
 

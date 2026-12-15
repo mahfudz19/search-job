@@ -86,6 +86,7 @@ def run_tool(
     role: str | None = None,
     user_id: str | None = None,
     scopes: list[str] | None = None,
+    chat_id: int | None = None,
 ) -> str:
     handler = _HANDLERS.get(name)
     if handler is None:
@@ -93,7 +94,7 @@ def run_tool(
     allowed_roles = _TOOL_ROLES.get(name)
     if allowed_roles is not None and (role is None or role not in allowed_roles):
         return _dump({"error": "Akses ditolak: tool ini khusus admin"})
-    token = _TOOL_CTX.set({"role": role, "user_id": user_id, "scopes": scopes})
+    token = _TOOL_CTX.set({"role": role, "user_id": user_id, "scopes": scopes, "chat_id": chat_id})
     try:
         res = handler(args, pending_actions)
         if res is None:

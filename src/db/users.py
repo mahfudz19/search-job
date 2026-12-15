@@ -93,6 +93,12 @@ def ensure_admin_telegram_user(telegram_id: int, username: str, name: str) -> Us
     """Pastikan admin memiliki dokumen di koleksi users (untuk simpan token Google, dll)."""
     existing = get_user_by_telegram(telegram_id)
     if existing:
+        if existing.get("role") != "admin" or existing.get("status") != "approved":
+            _col().update_one(
+                {"telegram_id": telegram_id},
+                {"$set": {"role": "admin", "status": "approved"}},
+            )
+            existing = {**existing, "role": "admin", "status": "approved"}
         return existing
     now = datetime.now(timezone.utc)
     doc = {

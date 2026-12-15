@@ -9,7 +9,8 @@ from dotenv import load_dotenv
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 
 from agent import run_agent
-from db.store import get_schedules, mark_schedule_run
+from db.schedules import get_enabled_schedules, mark_schedule_run
+from db.users import get_user, get_user_by_telegram
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -34,7 +35,7 @@ def _due_date(item: dict, now: datetime) -> str | None:
 
 
 async def run_due_schedules(force: bool = False, bot: Bot | None = None) -> int:
-    schedules = get_schedules(only_enabled=True)
+    schedules = get_enabled_schedules()
     if not schedules:
         return 0
 
@@ -50,7 +51,14 @@ async def run_due_schedules(force: bool = False, bot: Bot | None = None) -> int:
     ran = 0
     for item, run_date in due:
         try:
-            reply, pending_actions = await run_agent(str(item["chat_id"]), item["prompt"], use_history=False)
+            user = get_user(item["user_id"]) if item.get("user_id") else get_user_by_telegram(item["chat_id"])
+            if not user or user.get("status") != "approved":
+                log.warning("lewati schedule %s: user tidak terdaftar/approved", item.get("id"))
+                continue
+            reply, pending_actions = await run_agent(
+                user["_id"], item["prompt"], use_history=False,
+                role=user.get("role", "user"), chat_id=item["chat_id"],
+            )
             if reply:
                 await tg_bot.send_message(chat_id=item["chat_id"], text=reply)
             for act in pending_actions:

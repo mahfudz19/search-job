@@ -10,6 +10,7 @@ from telegram.ext import Application, ContextTypes
 
 from bot import auth, chat, jobs, profile, schedules
 from bot.server import serve_http
+from db.users import ensure_admin_telegram_user
 
 TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 
@@ -46,6 +47,7 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):
 
 
 def main():
+    ensure_admin_telegram_user(auth.ALLOWED_CHAT_ID, "", "Admin")
     app = Application.builder().token(TOKEN).connect_timeout(15).read_timeout(15).build()
     chat.register(app)
     auth.register(app)

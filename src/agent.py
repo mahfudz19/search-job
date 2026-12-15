@@ -70,6 +70,7 @@ async def run_agent(
     user_text: str,
     use_history: bool = True,
     role: str | None = None,
+    chat_id: int | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI)."""
     user = get_user(user_id)
@@ -119,7 +120,10 @@ async def run_agent(
                 result = json.dumps({"note": "Sudah dijalankan barusan dengan argumen sama. Jangan panggil lagi, langsung balas ke user."})
             else:
                 seen_calls.add(call_key)
-                result = run_tool(fn["name"], args, pending_actions, role=role, user_id=user_id, scopes=scopes)
+                result = run_tool(
+                    fn["name"], args, pending_actions,
+                    role=role, user_id=user_id, scopes=scopes, chat_id=chat_id,
+                )
                 log.info("tool %s %s -> %.200s", fn["name"], args, result)
             messages.append({
                 "role": "tool",

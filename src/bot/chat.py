@@ -48,7 +48,9 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
     role = get_user_role(update.effective_user.id)
-    text_reply, pending_actions = await run_agent(user_id, update.message.text, role=role)
+    text_reply, pending_actions = await run_agent(
+        user_id, update.message.text, role=role, chat_id=update.effective_chat.id,
+    )
     await reply(update.message, text_reply or "Maaf, tidak ada respons.")
     for item in pending_actions:
         buttons = item.get("buttons") or [
