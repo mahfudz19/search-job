@@ -9,9 +9,10 @@ from zoneinfo import ZoneInfo
 
 from db.history import append_chat_messages, get_chat_history
 from db.persona import PERSONA_FILES, get_persona
-from db.users import get_google_scopes
+from db.usage import add_usage, check_quota
+from db.users import DEFAULT_DAILY_TOKEN_LIMIT, get_google_scopes, get_user
 from tools import get_tools, run_tool
-from utils.responseAiToText import extract_ai_response
+from utils.responseAiToText import extract_ai_response, extract_ai_usage
 
 load_dotenv()
 log = logging.getLogger("agent")
@@ -21,6 +22,8 @@ MAX_TOKENS = 1024
 MAX_TOOL_ROUNDS = 5
 HISTORY_LIMIT = 20
 MAX_CHARS_PER_FILE = 3000
+MIN_TURN_TOKENS = 1_000
+LOW_QUOTA_WARN = 5_000
 
 ai_client = AsyncAnthropic(
     base_url=os.environ["AI_BASE_URL"],
@@ -56,6 +59,12 @@ def build_system_prompt(user_id: str | None = None, has_google: bool = True) -> 
     return "\n\n".join(parts)
 
 
+def _record_usage(user_id: str, resp, req_chars: int = 0, out_chars: int = 0) -> int:
+    inp, out = extract_ai_usage(resp, req_chars=req_chars, out_chars=out_chars)
+    add_usage(user_id, inp, out)
+    return inp + out
+
+
 async def run_agent(
     user_id: str,
     user_text: str,
@@ -63,6 +72,14 @@ async def run_agent(
     role: str | None = None,
 ) -> tuple[str | None, list[dict]]:
     """Jalankan satu giliran chat. Return (balasan, aksi tombol yang disarankan AI)."""
+    user = get_user(user_id)
+    limit = int((user or {}).get("daily_token_limit") or DEFAULT_DAILY_TOKEN_LIMIT)
+    used = 0
+    if role != "admin":
+        ok, used = check_quota(user_id, limit, min_tokens=MIN_TURN_TOKENS)
+        if not ok:
+            return f"Kuota token harian kamu habis ({used:,} / {limit:,}). Reset pukul 00:00 WIB.", []
+
     history = get_chat_history(user_id, HISTORY_LIMIT) if use_history else []
     messages = history + [{"role": "user", "content": user_text}]
     pending_actions: list[dict] = []
@@ -73,14 +90,18 @@ async def run_agent(
 
     for _ in range(MAX_TOOL_ROUNDS):
         # dibaca ulang tiap putaran agar perubahan persona via tool langsung berlaku
+        sys_prompt = build_system_prompt(user_id, has_google=bool(scopes))
         resp = await ai_client.messages.create(
             model=MODEL,
             max_tokens=MAX_TOKENS,
             tools=allowed_tools,
-            system=build_system_prompt(user_id, has_google=bool(scopes)),
+            system=sys_prompt,
             messages=messages,
         )
         msg = ((resp.model_dump().get("choices") or [{}])[0].get("message")) or {}
+        req_chars = len(sys_prompt) + len(json.dumps(messages, ensure_ascii=False)) + len(json.dumps(allowed_tools))
+        out_chars = len(json.dumps(msg, ensure_ascii=False))
+        used += _record_usage(user_id, resp, req_chars=req_chars, out_chars=out_chars)
         tool_calls = msg.get("tool_calls") or []
 
         if not tool_calls:
@@ -112,13 +133,16 @@ async def run_agent(
             break
 
     if reply is None and not pending_actions:
+        sys_prompt = build_system_prompt(user_id, has_google=bool(scopes))
         resp = await ai_client.messages.create(
             model=MODEL,
             max_tokens=MAX_TOKENS,
-            system=build_system_prompt(user_id, has_google=bool(scopes)),
+            system=sys_prompt,
             messages=messages,
         )
         reply = (extract_ai_response(resp) or "").strip() or None
+        req_chars = len(sys_prompt) + len(json.dumps(messages, ensure_ascii=False))
+        used += _record_usage(user_id, resp, req_chars=req_chars, out_chars=len(reply or ""))
         if reply is None:
             log.warning("AI tidak memberi teks setelah %d putaran tool: %s", MAX_TOOL_ROUNDS, resp.model_dump())
 
@@ -127,4 +151,6 @@ async def run_agent(
             {"role": "user", "content": user_text},
             {"role": "assistant", "content": reply},
         ])
+    if reply and role != "admin" and (limit - used) < LOW_QUOTA_WARN:
+        reply = f"{reply}\n\n⚠️ Sisa kuota hari ini tinggal {max(limit - used, 0):,} token."
     return reply, pending_actions

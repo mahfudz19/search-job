@@ -2,24 +2,33 @@ import json
 from typing import Any, Optional
 
 
+def _to_dict(response: Any) -> Optional[dict]:
+    if hasattr(response, "model_dump"):
+        return response.model_dump()
+    if isinstance(response, str):
+        try:
+            data = json.loads(response)
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+    if isinstance(response, dict):
+        return response
+    return None
+
+
 def extract_ai_response(response: Any) -> Optional[str]:
     """
     Mengekstrak teks respons AI dari objek Pydantic SDK, dict, atau JSON string
     (format OpenAI maupun Anthropic).
     """
-    # 1. Konversi objek Pydantic (OpenAI/Anthropic SDK) ke dict
-    if hasattr(response, "model_dump"):
-        data = response.model_dump()
-    # 2. Konversi jika masih berupa JSON string mentah
-    elif isinstance(response, str):
+    if isinstance(response, str):
         try:
             data = json.loads(response)
         except json.JSONDecodeError:
             return response
-    # 3. Gunakan langsung jika sudah dict
-    elif isinstance(response, dict):
-        data = response
     else:
+        data = _to_dict(response)
+    if not isinstance(data, dict):
         return None
 
     # --- Ekstraksi Format OpenAI (choices[0].message.content) ---
@@ -42,6 +51,20 @@ def extract_ai_response(response: Any) -> Optional[str]:
             return "".join(text_parts)
 
     return None
+
+
+def extract_ai_usage(response: Any, req_chars: int = 0, out_chars: int = 0) -> tuple[int, int]:
+    """Ambil (input_tokens, output_tokens) dari format Anthropic/OpenAI, atau estimasi jika kosong."""
+    data = _to_dict(response) or {}
+    usage = data.get("usage") or {}
+    inp = int(usage.get("input_tokens") or usage.get("prompt_tokens") or 0)
+    out = int(usage.get("output_tokens") or usage.get("completion_tokens") or 0)
+    # ponytail: proxy mengembalikan usage={}, estimasi ~4 char/token; pakai usage asli jika tersedia
+    if inp == 0 and req_chars > 0:
+        inp = max(req_chars // 4, 1)
+    if out == 0 and out_chars > 0:
+        out = max(out_chars // 4, 1)
+    return inp, out
 
 
 def print_ai_response(response: Any) -> None:

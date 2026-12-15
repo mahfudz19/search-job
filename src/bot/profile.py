@@ -5,22 +5,25 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from bot.auth import require_role
 from bot.chat import reply
+from db.usage import get_used_tokens
 from db.users import get_user_by_telegram, update_user
 
 log = logging.getLogger(__name__)
 
 
-def _format_profile(user: dict) -> str:
+def _format_profile(user: dict, used_today: int) -> str:
     google = user.get("google") or {}
     google_text = f"Terhubung ({google.get('email', '-')})" if google else "Belum terhubung"
     username = f"@{user['username']}" if user.get("username") else "-"
+    limit = int(user.get("daily_token_limit") or 0)
+    remaining = max(limit - used_today, 0)
     return (
         f"Profil Akun\n"
         f"• Nama: {user.get('name', '-')}\n"
         f"• Username: {username}\n"
         f"• Role: {user.get('role', 'user')}\n"
         f"• Status: {user.get('status', '-')}\n"
-        f"• Limit Token/Hari: {user.get('daily_token_limit', 0):,}\n"
+        f"• Kuota Token Hari Ini: {used_today:,} / {limit:,} (sisa {remaining:,})\n"
         f"• Google: {google_text}"
     )
 
@@ -31,8 +34,9 @@ async def profile_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not user:
         await reply(update.message, "Akun admin aktif (belum memiliki dokumen di koleksi users).")
         return
+    used_today = get_used_tokens(user["_id"])
     kb = InlineKeyboardMarkup([[InlineKeyboardButton("✏️ Ubah Nama", callback_data="prof:edit_name")]])
-    await reply(update.message, _format_profile(user), reply_markup=kb)
+    await reply(update.message, _format_profile(user, used_today), reply_markup=kb)
 
 
 @require_role("admin", "user")
