@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from db.finance_settings import get_settings
 from db.history import append_chat_messages, get_chat_history
 from db.persona import PERSONA_FILES, get_persona
 from db.usage import add_usage, check_quota
@@ -18,8 +19,8 @@ load_dotenv()
 log = logging.getLogger("agent")
 
 MODEL = os.environ.get("AI_MODEL")
-MAX_TOKENS = 1024
-MAX_TOOL_ROUNDS = 5
+MAX_TOKENS = 2048
+MAX_TOOL_ROUNDS = 8
 HISTORY_LIMIT = 20
 MAX_CHARS_PER_FILE = 3000
 MIN_TURN_TOKENS = 1_000
@@ -56,6 +57,21 @@ def build_system_prompt(user_id: str | None = None, has_google: bool = True) -> 
             parts.append(f"## {filename}\n{text}")
     if not has_google:
         parts.append("Akun Google user belum terhubung. Jika user meminta akses email/Gmail/kalender, arahkan untuk mengirim /login.")
+    if user_id:
+        fin = get_settings(user_id)
+        if fin:
+            cats = fin.get("categories") or {}
+            parts.append(
+                "## Pengaturan Keuangan User\n"
+                f"Buku kas aktif: {', '.join(fin.get('books', []))} (utama: {fin.get('default_book')})\n"
+                f"Kategori income: {', '.join(cats.get('income', []))}\n"
+                f"Kategori expense: {', '.join(cats.get('expense', []))}\n"
+                "Aturan tool finance: pilih buku & kategori dari daftar ini; jika user menyebut nama yang belum ada, tetap kirim apa adanya "
+                "(sistem yang menampilkan tombol konfirmasi). Panggil add_book/add_category/rename_* hanya jika user memintanya eksplisit; "
+                "hapus buku/kategori arahkan ke /keuangan. Nominal bulat Rupiah (25rb=25000, 1,5jt=1500000). "
+                "Isi source sesuai asal (text/photo/voice/email); transaksi dari email wajib external_id=\"gmail:<message_id>\". "
+                "Gabungkan banyak transaksi dalam 1 panggilan record. Balasan wajib memuat label buku, mis. summary_lines dari tool."
+            )
     parts.append(f"Waktu sekarang: {now_text()}.")
     return "\n\n".join(parts)
 
@@ -143,7 +159,7 @@ async def run_agent(
 
         # tombol konfirmasi sudah siap: hentikan loop agar model tidak membuat draft/tombol ganda
         if pending_actions:
-            reply = "Silakan pilih lewat tombol di bawah."
+            reply = next((p["reply"] for p in pending_actions if p.get("reply")), "Silakan pilih lewat tombol di bawah.")
             break
 
     if reply is None and not pending_actions:

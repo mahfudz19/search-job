@@ -1,12 +1,22 @@
 import os
 from dotenv import load_dotenv
 from pymongo import MongoClient
-from pymongo.errors import ConfigurationError, PyMongoError
+from pymongo.errors import ConfigurationError, OperationFailure, PyMongoError
 
 load_dotenv()
 
 _client = None
 
+
+def _ensure_external_id_index(col):
+    # sparse pada index compound tetap mengindeks dok tanpa external_id (user_id selalu ada) -> dedupe salah; pakai partial
+    keys = [("user_id", 1), ("external_id", 1)]
+    opts = dict(unique=True, partialFilterExpression={"external_id": {"$type": "string"}})
+    try:
+        col.create_index(keys, **opts)
+    except OperationFailure:
+        col.drop_index("user_id_1_external_id_1")  # index lama (sparse) dari versi sebelumnya
+        col.create_index(keys, **opts)
 
 def ensure_indexes(db):
     db["users"].create_index("telegram_id", unique=True, sparse=True)
@@ -18,6 +28,10 @@ def ensure_indexes(db):
     db["usage_daily"].create_index([("date", 1), ("total_tokens", -1)])
     db["schedules"].create_index([("user_id", 1), ("time", 1)])
     db["schedules"].create_index([("enabled", 1), ("time", 1)])
+    db["finance_settings"].create_index("user_id", unique=True)
+    db["transactions"].create_index([("user_id", 1), ("book", 1), ("occurred_at", -1)])
+    db["transactions"].create_index([("user_id", 1), ("book", 1), ("type", 1), ("occurred_at", -1)])
+    _ensure_external_id_index(db["transactions"])
     db["jobs"].create_index("id", unique=True)
     db["jobs"].create_index("status")
     db["jobs"].create_index([("title_key", 1), ("company_key", 1)])

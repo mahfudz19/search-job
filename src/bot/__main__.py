@@ -8,7 +8,7 @@ from telegram import Update
 from telegram.error import NetworkError
 from telegram.ext import Application, ContextTypes
 
-from bot import auth, chat, jobs, profile, schedules
+from bot import auth, chat, finance, jobs, profile, schedules
 from bot.server import serve_http
 from db.users import ensure_admin_telegram_user
 
@@ -54,6 +54,7 @@ def main():
     jobs.register(app)
     profile.register(app)
     schedules.register(app)
+    finance.register(app)
     app.add_error_handler(error_handler)
 
     webhook_url = os.environ.get("WEBHOOK_URL")
