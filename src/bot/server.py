@@ -81,7 +81,15 @@ async def serve_http(app: Application, token: str, listen_port: int, webhook_url
                 except Exception as e:
                     log.warning("gagal kirim notif OAuth ke %s: %s", tg_id, e)
 
-            self.write(f"<h3>✅ Akun Google ({html.escape(email)}) terhubung! Silakan kembali ke Telegram.</h3>")
+            bot_username = getattr(app.bot, "username", None) or "asisten_mahfudz_bot"
+            bot_url = f"https://t.me/{bot_username}"
+            safe_url = html.escape(bot_url, quote=True)
+            self.write(
+                f'<html><head><meta http-equiv="refresh" content="1;url={safe_url}"></head>'
+                f'<body><h3>✅ Akun Google ({html.escape(email)}) terhubung!</h3>'
+                f'<p><a href="{safe_url}">Klik di sini untuk kembali ke Telegram</a></p>'
+                f'</body></html>'
+            )
 
     server = tornado.web.Application([
         (rf"/{re.escape(token)}", WebhookHandler),
