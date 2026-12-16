@@ -36,6 +36,22 @@ def tool(
     return register
 
 
+def require_scope(pending_actions: list, service: str, write: bool = False) -> dict | None:
+    """Cek izin Google sebelum memanggil API. Jika kurang: kirim tombol login & hentikan agent (tanpa putaran AI lagi)."""
+    from utils.google_oauth import SERVICE_LABELS, has_access
+
+    scopes = get_tool_context().get("scopes")
+    if scopes is None or has_access(scopes, service, write):
+        return None
+    name = SERVICE_LABELS[service]
+    buttons = [("✏️ Akses Penuh", "glogin:full")] if write else [("🔒 Baca Saja", "glogin:read"), ("✏️ Akses Penuh", "glogin:full")]
+    pending_actions.append({
+        "label": f"Pilih akses untuk login ulang ({name}):",
+        "buttons": buttons,
+        "reply": f"Izin Google {name} belum diberikan. Login ulang dulu lewat tombol di bawah.",
+    })
+    return {"error": f"Izin {name} belum ada. Tombol login sudah dikirim ke user. Jangan panggil tool lagi."}
+
 def _filter_google_tool(tool_def: dict, scopes: set[str]) -> dict | None:
     name = tool_def["name"]
     if name == "gmail":
@@ -110,4 +126,4 @@ def _dump(data) -> str:
     return json.dumps(data, default=str, ensure_ascii=False)
 
 # import di akhir: modul tool butuh `tool` yang sudah terdefinisi di atas
-from tools import persona, jobs, calendar, email, schedule, users, profile, finance
+from tools import persona, jobs, calendar, email, schedule, users, profile, finance, export

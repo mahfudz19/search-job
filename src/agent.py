@@ -158,7 +158,8 @@ async def run_agent(
             })
 
         # tombol konfirmasi sudah siap: hentikan loop agar model tidak membuat draft/tombol ganda
-        if pending_actions:
+        # (file export tidak menghentikan loop: model masih perlu 1 kalimat balasan)
+        if any(p.get("buttons") for p in pending_actions):
             reply = next((p["reply"] for p in pending_actions if p.get("reply")), "Silakan pilih lewat tombol di bawah.")
             break
 

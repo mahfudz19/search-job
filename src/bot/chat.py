@@ -12,10 +12,28 @@ from agent import run_agent
 from db.users import get_google_scopes
 from tools.email import discard_draft, send_draft
 from utils.files import ext_of, is_image, to_content
+from utils.google_oauth import SERVICE_LABELS, has_access
 
 log = logging.getLogger(__name__)
 
 MAX_FILE_BYTES = 10 * 1024 * 1024 # 10 MB
+
+_WORKSPACE_RE = {
+    "sheets": re.compile(r"\b(spreadsheets?|g?sheets?)\b", re.IGNORECASE),
+    "docs": re.compile(r"\b(google\s+docs?|gdocs?|docs)\b", re.IGNORECASE),
+    "slides": re.compile(r"\b(slides?|presentasi|powerpoint|ppt)\b", re.IGNORECASE),
+    "drive": re.compile(r"\b(google\s+drive|gdrive|drive)\b", re.IGNORECASE),
+}
+_WRITE_RE = re.compile(
+    r"\b(buat|bikin|tambah|ubah|edit|hapus|isikan|ekspor|export|update|rename|pindah|bagikan|share)\b", re.IGNORECASE
+)
+
+def _workspace_need(text: str) -> tuple[str, bool] | None:
+    """Layanan Google Workspace yang disebut user + apakah butuh izin tulis; None jika tidak disebut."""
+    for service, pattern in _WORKSPACE_RE.items():
+        if pattern.search(text):
+            return service, bool(_WRITE_RE.search(text))
+    return None
 
 _GOOGLE_INTENT_RE = re.compile(
     r"\b(cek|baca|lihat|buka|hapus|kirim|cari|jadwal|agenda)\b.*\b(email|gmail|inbox|kalender|calendar|agenda)\b"
@@ -90,11 +108,21 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     user_id = get_user_id(update)
     msg_text = update.message.text or update.message.caption or ""
-    if not get_google_scopes(user_id) and _GOOGLE_INTENT_RE.search(msg_text):
+    scopes = get_google_scopes(user_id)
+    need = _workspace_need(msg_text)
+    if not scopes and (need or _GOOGLE_INTENT_RE.search(msg_text)):
         await reply(
             update.message,
             "Akun Google kamu belum terhubung. Pilih tingkat akses di bawah untuk login:",
             reply_markup=login_preset_keyboard(),
+        )
+        return
+    if need and not has_access(scopes, *need):
+        service, write = need
+        await reply(
+            update.message,
+            f"Izin Google {SERVICE_LABELS[service]} belum diberikan (akun kamu login sebelum fitur ini ada). Login ulang dulu:",
+            reply_markup=login_preset_keyboard(full_only=write),
         )
         return
     role = get_user_role(update.effective_user.id)
@@ -120,6 +148,9 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def _send_result(message, text_reply: str | None, pending_actions: list[dict]):
     await reply(message, text_reply or "Maaf, tidak ada respons.")
     for item in pending_actions:
+        if item.get("document"):
+            await message.reply_document(document=item["document"], filename=item["filename"], caption=item.get("caption"))
+            continue
         buttons = item.get("buttons") or [
             ("✅ Setuju", f"ok:{item['job_id']}"),
             ("❌ Tolak", f"no:{item['job_id']}"),
@@ -181,6 +212,39 @@ async def _ask_file_intent(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     ])
     await reply(msg, "File diterima. Mau diapakan?", reply_markup=kb)
     return True
+
+
+async def on_export_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Tombol pilihan dataset dari tool export: eksekusi langsung tanpa AI (0 token)."""
+    from bot.auth import get_user_id, get_user_role, require_auth
+    from db.export import fetch_export_data
+    from tools.export import _resolve_format
+    from utils.export import build_google_sheet, build_xlsx
+
+    query = update.callback_query
+    await query.answer()
+    if not await require_auth(update):
+        return
+    dataset = query.data.split(":", 1)[1]
+    user_id = get_user_id(update)
+    role = get_user_role(update.effective_user.id) or "user"
+    await query.edit_message_text("⏳ Menyiapkan export...")
+    try:
+        data = await asyncio.to_thread(fetch_export_data, dataset, user_id=user_id, role=role)
+        n = data["total_rows"]
+        if not n:
+            await query.edit_message_text("Data kosong, tidak ada yang di-export.")
+            return
+        if _resolve_format(None, get_google_scopes(user_id)) == "gsheet":
+            url = await asyncio.to_thread(build_google_sheet, user_id, data["title"], data["sheets"])
+            await query.edit_message_text(f"✅ Export {dataset} ({n} baris).\n🔗 {url}")
+            return
+        bio = await asyncio.to_thread(build_xlsx, data["sheets"])
+        await query.message.reply_document(document=bio, filename=data["filename"], caption=f"Export {dataset} ({n} baris)")
+        await query.edit_message_text(f"✅ Export {dataset} ({n} baris) dikirim.")
+    except Exception as e:
+        log.error("gagal export %s: %s", dataset, e)
+        await query.edit_message_text(f"Gagal export: {e}")
 
 
 async def on_file_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -254,3 +318,4 @@ def register(app: Application) -> None:
     app.add_handler(MessageHandler((filters.TEXT | media) & ~filters.COMMAND, on_message))
     app.add_handler(CallbackQueryHandler(on_draft_button, pattern=r"^(send|drop):"))
     app.add_handler(CallbackQueryHandler(on_file_button, pattern=r"^file:"))
+    app.add_handler(CallbackQueryHandler(on_export_button, pattern=r"^exp:"))

@@ -15,6 +15,10 @@ from db.users import get_google_refresh_token
 SCOPE_READ = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/spreadsheets.readonly",
+    "https://www.googleapis.com/auth/documents.readonly",
+    "https://www.googleapis.com/auth/presentations.readonly",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 
@@ -23,6 +27,10 @@ SCOPES = [
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/calendar.events",
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/spreadsheets",
+    "https://www.googleapis.com/auth/documents",
+    "https://www.googleapis.com/auth/presentations",
     "https://www.googleapis.com/auth/userinfo.email",
 ]
 
@@ -30,6 +38,22 @@ SCOPE_PRESETS = {
     "read": SCOPE_READ,
     "full": SCOPES,
 }
+
+_G = "https://www.googleapis.com/auth/"
+# layanan -> (scope baca, scope tulis); scope tulis juga cukup untuk baca
+SERVICE_SCOPES = {
+    "calendar": ("calendar.readonly", "calendar.events"),
+    "drive": ("drive.readonly", "drive"),
+    "sheets": ("spreadsheets.readonly", "spreadsheets"),
+    "docs": ("documents.readonly", "documents"),
+    "slides": ("presentations.readonly", "presentations"),
+}
+SERVICE_LABELS = {"calendar": "Calendar", "drive": "Drive", "sheets": "Sheets", "docs": "Docs", "slides": "Slides"}
+
+def has_access(scopes: list[str] | None, service: str, write: bool = False) -> bool:
+    read_scope, write_scope = SERVICE_SCOPES[service]
+    have = set(scopes or [])
+    return _G + write_scope in have or (not write and _G + read_scope in have)
 
 _TOKEN_CACHE: dict[str, tuple[str, float]] = {}
 

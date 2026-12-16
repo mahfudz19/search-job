@@ -4,7 +4,7 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-from tools import get_tool_context, tool
+from tools import get_tool_context, require_scope, tool
 from utils.google_oauth import get_access_token
 
 _CALENDAR_ID = os.environ.get("GOOGLE_CALENDAR_ID", "primary")
@@ -49,10 +49,8 @@ def _api(method: str, path: str = "", params: dict | None = None, body: dict | N
 )
 def _calendar(args, pending_actions):
     action = args["action"]
-    scopes = get_tool_context().get("scopes")
-    if scopes is not None and action in ("create", "delete"):
-        if "https://www.googleapis.com/auth/calendar.events" not in scopes:
-            return {"error": "Izin Calendar hanya baca saja. Kirim /login dan pilih Akses Penuh untuk mengubah agenda."}
+    if denied := require_scope(pending_actions, "calendar", write=action in ("create", "delete")):
+        return denied
 
     if action == "list":
         params = {

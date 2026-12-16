@@ -71,6 +71,11 @@ async def run_due_schedules(force: bool = False, bot: Bot | None = None) -> int:
             if reply:
                 await tg_bot.send_message(chat_id=item["chat_id"], text=reply)
             for act in pending_actions:
+                if act.get("document"):
+                    await tg_bot.send_document(
+                        chat_id=item["chat_id"], document=act["document"], filename=act["filename"], caption=act.get("caption"),
+                    )
+                    continue
                 buttons = act.get("buttons") or [
                     ("✅ Setuju", f"ok:{act['job_id']}"),
                     ("❌ Tolak", f"no:{act['job_id']}"),

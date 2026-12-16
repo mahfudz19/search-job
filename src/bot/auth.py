@@ -242,16 +242,20 @@ async def on_approval_button(update: Update, context: ContextTypes.DEFAULT_TYPE)
             log.warning("gagal kirim notif approval ke %s: %s", tg_id, e)
 
 
-def login_preset_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[
-        InlineKeyboardButton("🔒 Baca Saja", callback_data="glogin:read"),
-        InlineKeyboardButton("✏️ Akses Penuh", callback_data="glogin:full"),
-    ]])
+def login_preset_keyboard(full_only: bool = False) -> InlineKeyboardMarkup:
+    full = InlineKeyboardButton("✏️ Akses Penuh", callback_data="glogin:full")
+    if full_only:
+        return InlineKeyboardMarkup([[full]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🔒 Baca Saja", callback_data="glogin:read"), full]])
 
 
 @require_role("admin", "user")
 async def login_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await reply(update.message, "Pilih tingkat akses Google (Gmail & Calendar):", reply_markup=login_preset_keyboard())
+    await reply(
+        update.message,
+        "Pilih tingkat akses Google (Gmail, Calendar, Drive, Sheets, Docs & Slides):",
+        reply_markup=login_preset_keyboard(),
+    )
 
 
 @require_role("admin", "user")

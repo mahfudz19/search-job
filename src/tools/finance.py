@@ -128,7 +128,8 @@ def _period_range(period: str | None, start_date: str | None, end_date: str | No
 
 @tool(
     "finance",
-    "Kelola pencatatan keuangan (pemasukan/pengeluaran), rekap, dan pengaturan buku kas/kategori.",
+    "Kelola pencatatan keuangan (pemasukan/pengeluaran), rekap, dan pengaturan buku kas/kategori. "
+    "Permintaan export/unduh/excel/spreadsheet pakai tool export, jangan tampilkan tabel/CSV di chat.",
     {
         "action": {
             "type": "string",
