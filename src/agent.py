@@ -17,7 +17,7 @@ from utils.responseAiToText import extract_ai_response, extract_ai_usage
 load_dotenv()
 log = logging.getLogger("agent")
 
-MODEL = os.environ.get("AI_STT_MODEL")
+MODEL = os.environ.get("AI_MODEL")
 MAX_TOKENS = 1024
 MAX_TOOL_ROUNDS = 5
 HISTORY_LIMIT = 20

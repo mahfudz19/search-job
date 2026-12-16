@@ -72,18 +72,17 @@ def extract_text(data: bytes, name: str) -> str:
     return text
 
 async def transcribe(data: bytes, name: str, mime: str) -> str:
-    # ponytail: STT_BASE_URL (stt-whisper langsung) dipakai jika diset, selain itu lewat 9router. skipped: chunking audio panjang, add when voice note > 1 menit sering.
-    model = os.environ.get("AI_STT_MODEL")
-    if not model:
-        raise ValueError("AI_STT_MODEL belum diset di env")
-    base = (os.environ.get("STT_BASE_URL") or os.environ["AI_BASE_URL"]).rstrip("/")
-    key = os.environ.get("STT_API_KEY") or os.environ["AI_API_KEY"]
+    # ponytail: chunking audio panjang belum ada, add when voice note > 1 menit sering.
+    base = (os.environ.get("STT_BASE_URL") or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("STT_BASE_URL belum diset di env")
+    key = os.environ.get("STT_API_KEY")
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
     url = (base if base.endswith("/v1") else base + "/v1") + "/audio/transcriptions"
     async with httpx.AsyncClient(timeout=60) as client:
         resp = await client.post(
             url,
-            headers={"Authorization": f"Bearer {key}"},
-            data={"model": model},
+            headers=headers,
             files={"file": (name, data, mime)},
         )
     if resp.is_error:

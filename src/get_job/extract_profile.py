@@ -1,77 +1,80 @@
 import hashlib
 import os
-from pathlib import Path
-from typing import Literal
 
 from anthropic import Anthropic
 from dotenv import load_dotenv
 from pydantic import BaseModel
 
+from db.profile import Level, get_profile, is_cached, save_profile
 from utils import responseAiToText
-from db.db import get_db
 
 load_dotenv()
 
-MODEL_NAME = os.environ.get("AI_STT_MODEL")
+MODEL_NAME = os.environ.get("AI_MODEL") or "ag/gemini-4-hydrogen-low"
 
 
-# 1. Definisikan struktur JSON yang wajib dipenuhi (untuk validasi)
 class ProfileAnalysis(BaseModel):
+    headline: str
     skills: dict[str, list[str]]
     experience_years: dict[str, float]
-    level: Literal["junior", "mid", "senior"]
+    level: Level
     best_fit_roles: list[str]
     search_keywords: list[str]
+    industries: list[str] = []
+    education: list[str] = []
+    certifications: list[str] = []
+    location: str = ""
 
 
-def build_prompt(portfolio_text: str) -> str:
+def build_prompt(profile_text: str) -> str:
     return f"""
-Analisis portofolio berikut dan kembalikan HANYA JSON valid (tanpa markdown/penjelasan)
-dengan field persis seperti ini:
+Analisis CV/portofolio berikut (profesi apa pun: teknisi, kesehatan, pendidikan, bisnis, kreatif, dll)
+dan kembalikan HANYA JSON valid (tanpa markdown/penjelasan) dengan field persis seperti ini:
 {{
+  "headline": "ringkasan satu baris, misal 'Perawat ICU, 6 tahun'",
   "skills": {{"kategori": ["skill1", "skill2"]}},
   "experience_years": {{"bidang": 0.0}},
-  "level": "junior | mid | senior",
+  "level": "entry | junior | mid | senior | lead",
   "best_fit_roles": ["role1", "role2"],
-  "search_keywords": ["keyword1", "keyword2"]
+  "search_keywords": ["keyword1", "keyword2"],
+  "industries": ["industri1"],
+  "education": ["S1 Keperawatan - Universitas X"],
+  "certifications": ["sertifikasi1"],
+  "location": "kota/negara atau kosong"
 }}
 
 Aturan untuk skills:
-- Kelompokkan skill ke dalam kategori: "languages", "frontend", "backend", "database", "cloud_devops", "integrations", "concepts", "soft_skills", "spoken_languages".
-- Sertakan kapabilitas teknis spesifik yang menonjol ke kategori terkait (misal: "Custom UI Component Library" di "frontend").
-- Masukkan konsep engineering dan metodologi (seperti OOP, Dependency Injection, RESTful APIs, Microservices) ke dalam "concepts".
-- Masukkan kepemimpinan, mentoring, dan komunikasi ke dalam "soft_skills".
-- Masukkan bahasa manusia/komunikasi (seperti Bahasa Indonesia, Bahasa Inggris) ke dalam "spoken_languages", bukan "soft_skills".
+- Buat nama kategori sendiri yang sesuai profesi orang ini (misal "klinis", "alat & perangkat lunak", "manajemen", "desain", "bahasa pemrograman").
+- Wajib ada kategori "soft_skills" jika ada, dan "spoken_languages" untuk bahasa manusia (Bahasa Indonesia, Inggris, dll), bukan di soft_skills.
+- Isi hanya skill yang benar-benar tertulis atau jelas tersirat dari pengalaman.
 
 Aturan untuk level:
-- junior: di bawah 2 tahun pengalaman, belum memimpin desain sistem.
-- mid: 2 sampai 5 tahun, mengerjakan fitur end-to-end secara mandiri.
-- senior: di atas 5 tahun, atau memimpin arsitektur dan membimbing orang lain.
+- entry: fresh graduate atau belum punya pengalaman kerja berarti.
+- junior: di bawah 2 tahun.
+- mid: 2 sampai 5 tahun, bekerja mandiri.
+- senior: di atas 5 tahun, atau jadi rujukan/mentor di bidangnya.
+- lead: memimpin tim/divisi/proyek besar.
 
 Aturan untuk experience_years:
-- Jika durasi pengalaman per bidang sudah disebutkan secara eksplisit di dalam portofolio, gunakan angka yang terdeskripsi tersebut.
-- Jika TIDAK disebutkan secara eksplisit, hitung estimasi durasi pengalaman (dalam `<angka desimal>` tahun) per bidang keahlian (contoh: "Full Stack Development", "Frontend Development", "Backend Development", "Cloud & DevOps").
-- PENTING: Hitung durasi HANYA dari periode pengalaman kerja yang secara nyata menggunakan bidang/teknologi tersebut. JANGAN menyamaratakan total lama karier ke semua bidang (misal, jika Cloud & DevOps hanya dikerjakan di posisi tertentu, hitung durasi posisi tersebut saja).
-- Pastikan periode kerja yang berjalan paralel/tumpang tindih tidak dihitung ganda dalam satu bidang yang sama.
+- Gunakan angka eksplisit dari dokumen jika ada.
+- Jika tidak ada, hitung estimasi (angka desimal, tahun) per bidang keahlian HANYA dari periode kerja yang benar-benar memakai bidang itu.
+- Periode paralel/tumpang tindih dalam satu bidang tidak dihitung ganda.
 
 Aturan untuk search_keywords:
-- Maksimal 6-8 kata kunci yang saling unik.
-- DILARANG memasukkan kata kunci duplikat atau sinonim yang hampir sama (misal: pilih salah satu antara "Full Stack Developer" atau "Full Stack Engineer", jangan keduanya).
-- Fokus HANYA pada peran dan teknologi inti (misal: "Full Stack Developer", "Software Engineer", "TypeScript Developer", "Node.js Developer", "Next.js Developer", "React Developer", "PHP Developer").
-- JANGAN masukkan nama perusahaan/integrasi pihak ketiga (seperti Xendit, Google Workspace, PDDIKTI).
-- JANGAN masukkan istilah terlalu umum yang menarik role non-web/lain (seperti Docker, REST API, System Architect).
+- Maksimal 6-8 kata kunci unik berupa judul pekerjaan/peran yang dipakai di lowongan nyata.
+- DILARANG duplikat atau sinonim hampir sama (pilih salah satu).
+- Fokus pada peran inti dan spesialisasi, bukan nama perusahaan, bukan istilah terlalu umum.
 
-Portofolio:
-{portfolio_text}
+Aturan umum:
+- Field yang tidak ada di dokumen: isi list kosong atau string kosong, jangan mengarang.
+
+Dokumen:
+{profile_text}
 """
 
 
 def compute_hash(prompt: str) -> str:
     return hashlib.sha256(f"{MODEL_NAME}\n{prompt}".encode("utf-8")).hexdigest()
-
-
-def is_cached(current_hash: str) -> bool:
-    return bool(get_db()["profile"].find_one({"source_hash": current_hash}, {"_id": 1}))
 
 
 def extract_profile(prompt: str) -> ProfileAnalysis:
@@ -95,26 +98,14 @@ def extract_profile(prompt: str) -> ProfileAnalysis:
     return ProfileAnalysis.model_validate_json(raw_text)
 
 
-def save_profile(profile: ProfileAnalysis, current_hash: str) -> None:
-    data = profile.model_dump()
-    data["source_hash"] = current_hash
-    data["model"] = MODEL_NAME
-    get_db()["profile"].replace_one({"_id": "current"}, data, upsert=True)
-
-
-def main() -> None:
-    portfolio_text = Path("portfolio.md").read_text(encoding="utf-8")
-    prompt = build_prompt(portfolio_text)
+def extract_and_save_profile(user_id: str, profile_text: str) -> dict:
+    prompt = build_prompt(profile_text)
     current_hash = compute_hash(prompt)
 
-    if is_cached(current_hash):
-        print("Portfolio, prompt, dan model tidak berubah. Menggunakan profil di MongoDB yang sudah ada.")
-        return
+    if is_cached(user_id, current_hash):
+        return {"cached": True, "profile": get_profile(user_id)}
 
     profile = extract_profile(prompt)
-    save_profile(profile, current_hash)
-    print("Berhasil disimpan ke MongoDB collection 'profile'")
-
-
-if __name__ == "__main__":
-    main()
+    data = profile.model_dump()
+    save_profile(user_id, data, source_hash=current_hash, model=MODEL_NAME)
+    return {"cached": False, "profile": data}

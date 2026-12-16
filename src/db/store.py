@@ -1,9 +1,6 @@
 from db.db import get_db
 
 
-def get_profile():
-    return get_db()["profile"].find_one({"_id": "current"})
-
 
 def get_jobs(status="new", min_score=0.0, limit=10):
     cursor = (get_db()["jobs"]

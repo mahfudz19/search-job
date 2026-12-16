@@ -48,6 +48,8 @@ def _schedule(args, pending_actions):
         }
 
     if action == "create":
+        if not ctx.get("scopes"):
+            return {"error": "Belum /login Google. Arahkan user kirim /login dulu. Jangan panggil schedule lagi."}
         if chat_id is None:
             return {"error": "chat_id tidak tersedia untuk membuat jadwal"}
         time_str = _normalize_time(str(args.get("time") or ""))

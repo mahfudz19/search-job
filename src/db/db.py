@@ -12,6 +12,7 @@ def ensure_indexes(db):
     db["users"].create_index("telegram_id", unique=True, sparse=True)
     db["users"].create_index("status")
     db["chat_history"].create_index("user_id", unique=True)
+    db["profile"].create_index("user_id", unique=True, sparse=True)
     db["persona"].create_index([("user_id", 1), ("name", 1)], unique=True)
     db["usage_daily"].create_index([("user_id", 1), ("date", 1)], unique=True)
     db["usage_daily"].create_index([("date", 1), ("total_tokens", -1)])

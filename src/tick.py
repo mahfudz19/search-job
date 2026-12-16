@@ -11,6 +11,7 @@ from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup
 from agent import run_agent
 from db.schedules import get_enabled_schedules, mark_schedule_run
 from db.users import get_user, get_user_by_telegram
+from db.schedules import get_enabled_schedules, mark_schedule_run, update_schedule
 
 JAKARTA = ZoneInfo("Asia/Jakarta")
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -54,6 +55,14 @@ async def run_due_schedules(force: bool = False, bot: Bot | None = None) -> int:
             user = get_user(item["user_id"]) if item.get("user_id") else get_user_by_telegram(item["chat_id"])
             if not user or user.get("status") != "approved":
                 log.warning("lewati schedule %s: user tidak terdaftar/approved", item.get("id"))
+                continue
+            if not (user.get("google") or {}).get("refresh_token_enc"):
+                await tg_bot.send_message(
+                    chat_id=item["chat_id"],
+                    text="⏰ Jadwal dijeda karena akun Google belum terhubung. Kirim /login lalu aktifkan lagi lewat /jadwal.",
+                )
+                update_schedule(item["id"], user["_id"], enabled=False)
+                mark_schedule_run(item["id"], run_date)
                 continue
             reply, pending_actions = await run_agent(
                 user["_id"], item["prompt"], use_history=False,
