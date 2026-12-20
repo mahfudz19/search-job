@@ -55,12 +55,7 @@ search-job/
 
 ## Cara Menjalankan
 
-1. Ekstrak profil ke MongoDB:
+1. run the bot:
    ```bash
-   python -m extract_profile
-   ```
-
-2. Ambil, dedupe, dan cocokkan lowongan ke MongoDB:
-   ```bash
-   python -m get_job.match_jobs
+   python -m bot
    ```

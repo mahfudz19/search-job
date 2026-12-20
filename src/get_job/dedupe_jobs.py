@@ -2,9 +2,10 @@ import re
 import json
 from pathlib import Path
 from datetime import date, datetime
-from get_job.fetch.jobs_adzuna import fetch_jobs_adzuna
 
 MAX_AGE_DAYS = 60
+ID_USER_1 = '6b20b3a89e8b29456a048725'
+ID_USER_2 = '6b20b3f89e8b29456a048726'
 
 def normalize_desc(text: str | None) -> str:
     clean = re.sub(r"[^a-z0-9\s]", "", (text or "").lower())
@@ -15,6 +16,14 @@ def normalize_key(title: str | None, company: str | None) -> str:
     clean_title = re.sub(r"[^a-z0-9\s]", "", (title or "").lower())
     clean_company = re.sub(r"[^a-z0-9\s]", "", (company or "").lower())
     return f"{' '.join(clean_title.split())}|{' '.join(clean_company.split())}"
+
+
+def _tc_key(job: dict) -> str:
+    return "|".join(_norm_part(job.get(k)) for k in ("title", "company", "location"))
+
+
+def _norm_part(text: str | None) -> str:
+    return " ".join(re.sub(r"[^a-z0-9\s]", "", (text or "").lower()).split())
 
 
 def clean_description(text: str | None) -> str:
@@ -121,7 +130,76 @@ def dedupe_jobs(raw: dict, saved_jobs: dict) -> tuple[int, int, int]:
     return added, skipped_dup, skipped_old
 
 
+def dedupe_linkedin_jobs(
+    raw: dict[str, list[dict]],
+    saved_jobs: dict[str, dict] | None = None,
+) -> tuple[dict[str, dict], int, int, int]:
+    """Dedupe output jobs_linkedin ({kw|loc: [job, ...]}) berdasar id, lalu title+company+location."""
+    saved = saved_jobs if saved_jobs is not None else {}
+    seen_title_co: dict[str, str] = {
+        _tc_key(j): jid
+        for jid, j in saved.items()
+        if j.get("title")
+    }
+
+    added = skipped_dup = skipped_old = 0
+    for cache_key, jobs in raw.items():
+        kw = cache_key.split("|", 1)[0]
+        for job in jobs:
+            job_id = str(job["id"])
+            t_key = _norm_part(job.get("title"))
+            c_key = _norm_part(job.get("company"))
+            tc_key = _tc_key(job)
+
+            existing_id = (
+                job_id if job_id in saved
+                else seen_title_co.get(tc_key) if t_key else None
+            )
+            if existing_id:
+                ex = saved[existing_id]
+                if kw not in ex["matched_keywords"]:
+                    ex["matched_keywords"].append(kw)
+                if existing_id != job_id:
+                    posts = ex.setdefault("also_posted", [])
+                    if not any(p["id"] == job_id for p in posts):
+                        posts.append({
+                            "id": job_id,
+                            "company": job.get("company"),
+                            "apply_url": job.get("apply_url"),
+                        })
+                skipped_dup += 1
+                continue
+
+            if is_older_than(job.get("created")):
+                skipped_old += 1
+                continue
+
+            saved[job_id] = {
+                "id": job_id,
+                "source": job.get("source", "linkedin"),
+                "title": job.get("title", ""),
+                "company": job.get("company", ""),
+                "location": job.get("location", ""),
+                "title_key": t_key,
+                "company_key": c_key,
+                "created": job.get("created", ""),
+                "apply_url": job.get("apply_url", ""),
+                "apply_type": job.get("apply_type", "external"),
+                "detail_status": job.get("detail_status", "pending"),
+                "matched_keywords": [kw],
+                "first_seen": date.today().isoformat(),
+                "status": "new",
+            }
+            if t_key:
+                seen_title_co[tc_key] = job_id
+            added += 1
+
+    return saved, added, skipped_dup, skipped_old
+
+
 def run_dedupe() -> None:
+    from get_job.fetch.jobs_adzuna import fetch_jobs_adzuna
+
     raw_path = fetch_jobs_adzuna()
     out_path = Path(".tmp/dedupe") / f"api.adzuna.com-{date.today().isoformat()}.json"
 
@@ -134,5 +212,31 @@ def run_dedupe() -> None:
     return out_path
 
 
+def run_dedupe_linkedin(
+    user_id: str = ID_USER_2,
+    location: str = "",
+    raw: dict[str, list[dict]] | None = None,
+    saved_jobs: dict[str, dict] | None = None,
+) -> dict[str, dict]:
+    """Ambil langsung hasil jobs_linkedin() (tanpa baca file .json) lalu dedupe."""
+    from get_job.fetch.jobs_linkedin import jobs_linkedin
+    
+    if raw is None:
+        raw = jobs_linkedin(user_id, location=location)
+
+    return dedupe_linkedin_jobs(raw, saved_jobs)
+
+
 if __name__ == "__main__":
-    run_dedupe()
+    # Jalankan dari root repo: PYTHONPATH=src .venv/bin/python -m get_job.dedupe_jobs
+    path =  Path(".tmp/raw") / f"www.linkedin.com-{date.today().isoformat()}.json"
+    raw = load_jobs(path)
+    if raw is None:
+        raise SystemExit("File raw hari ini belum ada. Jalankan dulu:\nPYTHONPATH=src .venv/bin/python -m get_job.fetch.jobs_linkedin")
+
+    out_path = Path(".tmp/dedupe") / f"www.linkedin.com-{date.today().isoformat()}.json"
+    saved_jobs = load_jobs(out_path)
+
+    saved, added, skipped_dup, skipped_old = run_dedupe_linkedin(raw=raw)
+    save_jobs(out_path, saved)
+    print(f"Baru: {added} | Duplikat: {skipped_dup} | Terlalu lama: {skipped_old} | Total: {len(saved)}")
