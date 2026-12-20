@@ -26,7 +26,6 @@ ALLOWED_CHAT_ID = int(os.environ["ALLOWED_CHAT_ID"])
 _HELP_TEXT = (
     "Bot aktif. Perintah yang tersedia (0 token):\n"
     "• /keuangan — rekap, buku kas, kategori & batasan fitur\n"
-    "• /lowongan — lihat 5 lowongan baru\n"
     "• /jadwal — lihat, pause, atau hapus jadwal otomatis\n"
     "• /profile — lihat & ubah profil akun\n"
     "• /login — hubungkan akun Google (Gmail & Calendar)\n"

@@ -9,30 +9,14 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 from bot.auth import get_user_id, is_allowed_chat, require_auth
 from bot.chat import reply
 from db.job import bulk_upsert_jobs, count_pending_details, pending_detail_ids, update_job_detail
-from db.user_jobs import bulk_upsert_user_jobs, list_user_jobs, update_user_job_status
+from db.user_jobs import bulk_upsert_user_jobs, pending_score_job_ids, update_user_job_status
 from get_job.dedupe_jobs import run_dedupe_linkedin
 from get_job.fetch_detail.job_linkedin import fetch_linkedin_detail
 
 log = logging.getLogger(__name__)
 _LINKEDIN_LOCK = asyncio.Lock()
 _BATCH_SIZE = 10
-_START_GAP = (10.0, 18.0)  # jeda awal: Stage 1 baru saja menembak LinkedIn
-
-def _apply_text(j: dict) -> str:
-    """Teks cara melamar dari field apply_* di dokumen jobs."""
-    m = j.get("apply_method", "unknown")
-    if m == "email":
-        return "📧 Kirim lamaran ke: " + ", ".join(j.get("apply_emails", []))
-    if m == "external_url":
-        return "🔗 Daftar via: " + (j.get("apply_urls") or [j.get("apply_url", "")])[0]
-    if m == "easy_apply":
-        return f"⚡ Easy Apply (login LinkedIn): {j.get('apply_url', '')}"
-    if m == "external":
-        if j.get("external_apply_url"):
-            return f"🌐 Situs perusahaan: {j['external_apply_url']}"
-        return f"🌐 Lamar di situs perusahaan (buka LinkedIn untuk link): {j.get('apply_url', '')}"
-    return f"❓ Cara daftar tidak terdeteksi, buka: {j.get('apply_url', '')}"
-
+_START_GAP = (10.0, 18.0)
 
 def _fetch_detail_batch(limit: int = _BATCH_SIZE) -> tuple[int, int, bool]:
     """Fetch detail pending secara serial, simpan per item. Return (done, failed, stopped)."""
@@ -87,30 +71,11 @@ async def _run_detail_bg(bot, chat_id: int) -> None:
     buttons = []
     if remaining > 0:
         buttons.append(InlineKeyboardButton(f"▶️ Lanjut ({min(remaining, _BATCH_SIZE)})", callback_data="jobdet:next"))
+    else:
+        text += "\n\nSemua detail selesai diambil! Jalankan /scoring_job untuk menghitung skor kecocokan."
     buttons.append(InlineKeyboardButton("🏁 Selesai", callback_data="jobdet:done"))
     await bot.send_message(chat_id=chat_id, text=text, reply_markup=InlineKeyboardMarkup([buttons]))
 
-
-async def lowongan(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await require_auth(update):
-        return
-    jobs = await asyncio.to_thread(list_user_jobs, get_user_id(update), "new", None, 5)
-    if not jobs:
-        await reply(update.message, "Belum ada lowongan baru. Jalankan /cari_job dulu.")
-        return
-    for j in jobs:
-        if j.get("detail_status") == "done":
-            how = _apply_text(j)
-        elif j.get("detail_status") == "pending":
-            how = "⏳ Detail belum diambil, cara daftar belum diketahui."
-        else:
-            how = f"❓ Detail gagal diambil, buka: {j.get('apply_url', '')}"
-        text = f"{j.get('title')} - {j.get('company')}\n📍 {j.get('location', '-')}\n{how}"
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ Setuju", callback_data=f"ok:{j['id']}"),
-            InlineKeyboardButton("❌ Tolak", callback_data=f"no:{j['id']}"),
-        ]])
-        await reply(update.message, text, reply_markup=kb, disable_web_page_preview=True)
 
 async def cari_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await require_auth(update):
@@ -149,7 +114,56 @@ async def cari_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply(update.message, msg)
         context.application.create_task(_run_detail_bg(context.bot, update.effective_chat.id))
     else:
-        await reply(update.message, msg + "\nSemua detail sudah tersedia.")
+        await reply(update.message, msg + "\nSemua detail sudah tersedia. Jalankan /scoring_job untuk menghitung skor kecocokan.")
+
+
+async def scoring_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await require_auth(update):
+        return
+    if _LINKEDIN_LOCK.locked():
+        await reply(update.message, "⏳ Pengambilan detail lowongan masih berjalan. Tunggu sampai selesai sebelum /scoring_job.")
+        return
+
+    user_id = get_user_id(update)
+    pending = await asyncio.to_thread(count_pending_details)
+    if pending > 0:
+        kb = InlineKeyboardMarkup([[
+            InlineKeyboardButton(f"▶️ Lanjut Detail ({min(pending, _BATCH_SIZE)})", callback_data="jobdet:next"),
+        ]])
+        await reply(
+            update.message,
+            f"⚠️ Belum semua lowongan selesai diambil detailnya (sisa pending: {pending}).\n"
+            "Selesaikan pengambilan detail dulu sebelum menjalankan /scoring_job:",
+            reply_markup=kb,
+        )
+        return
+
+    ready_ids = await asyncio.to_thread(pending_score_job_ids, user_id)
+    if not ready_ids:
+        await reply(update.message, "✅ Semua detail sudah selesai dan tidak ada lowongan baru yang perlu di-score.")
+        return
+
+    await reply(update.message, f"⏳ Menghitung skor kecocokan untuk {len(ready_ids)} lowongan...")
+    try:
+        from get_job.match_jobs import score_user_jobs
+
+        scored = await asyncio.to_thread(score_user_jobs, user_id, ready_ids)
+    except ModuleNotFoundError:
+        await reply(update.message, "⚠️ Library ML (sentence-transformers) belum terpasang di environment ini.")
+        return
+    except ValueError as e:
+        await reply(update.message, f"⚠️ {e}")
+        return
+    except Exception as e:
+        log.error("gagal scoring_job user %s: %s", user_id, e)
+        await reply(update.message, f"Gagal menghitung skor: {e}")
+        return
+
+    top = "\n".join(f"• {j['score']:.2f} | {j.get('title')} - {j.get('company')}" for j in scored[:5])
+    await reply(
+        update.message,
+        f"✅ Scoring selesai ({len(scored)} lowongan).\n\nTop cocok:\n{top}\n\nKetik /lowongan untuk melihat detail & cara melamar.",
+    )
 
 
 async def on_detail_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -181,6 +195,6 @@ async def on_job_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def register(app: Application) -> None:
     app.add_handler(CommandHandler("cari_job", cari_job))
-    app.add_handler(CommandHandler("lowongan", lowongan))
+    app.add_handler(CommandHandler("scoring_job", scoring_job))
     app.add_handler(CallbackQueryHandler(on_detail_button, pattern=r"^jobdet:"))
     app.add_handler(CallbackQueryHandler(on_job_button, pattern=r"^(ok|no):"))

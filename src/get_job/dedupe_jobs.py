@@ -231,7 +231,7 @@ if __name__ == "__main__":
     # Jalankan dari root repo: PYTHONPATH=src .venv/bin/python -m get_job.dedupe_jobs
     path =  Path(".tmp/raw") / f"www.linkedin.com-{date.today().isoformat()}.json"
     raw = load_jobs(path)
-    if raw is None:
+    if not raw:
         raise SystemExit("File raw hari ini belum ada. Jalankan dulu:\nPYTHONPATH=src .venv/bin/python -m get_job.fetch.jobs_linkedin")
 
     out_path = Path(".tmp/dedupe") / f"www.linkedin.com-{date.today().isoformat()}.json"
