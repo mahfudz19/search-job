@@ -7,9 +7,11 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from dotenv import load_dotenv
-from db.store import get_profile
 
 load_dotenv()
+
+_PORTFOLIO_PATH = Path(__file__).resolve().parents[3] / "portfolio.json"
+
 
 def fetch_jobs_adzuna():
     app_id = os.getenv('ADZUNA_APP_ID')
@@ -19,7 +21,7 @@ def fetch_jobs_adzuna():
 
     # 1. Baca search_keywords dari database
     try:
-        profile = get_profile()
+        profile = json.loads(_PORTFOLIO_PATH.read_text(encoding="utf-8"))
     except ConnectionError as e:
         raise SystemExit(f"Gagal terhubung ke database: {e}") from e
     if not profile or not profile.get("search_keywords"):

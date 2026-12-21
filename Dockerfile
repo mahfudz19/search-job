@@ -8,4 +8,4 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY src/ ./src/
 
 ENV PYTHONPATH=/app/src
-CMD ["python", "-m", "bot"]
+CMD ["python", "-m", "api.main"]

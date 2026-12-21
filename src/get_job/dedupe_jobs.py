@@ -4,8 +4,6 @@ from pathlib import Path
 from datetime import date, datetime
 
 MAX_AGE_DAYS = 60
-ID_USER_1 = '6b20b3a89e8b29456a048725'
-ID_USER_2 = '6b20b3f89e8b29456a048726'
 
 def normalize_desc(text: str | None) -> str:
     clean = re.sub(r"[^a-z0-9\s]", "", (text or "").lower())
@@ -213,31 +211,27 @@ def run_dedupe() -> None:
 
 
 def run_dedupe_linkedin(
-    user_id: str = ID_USER_2,
+    user_id: str,
     location: str = "",
     raw: dict[str, list[dict]] | None = None,
     saved_jobs: dict[str, dict] | None = None,
+    keywords: list[str] | None = None,
 ) -> dict[str, dict]:
     """Ambil langsung hasil jobs_linkedin() (tanpa baca file .json) lalu dedupe."""
     from get_job.fetch.jobs_linkedin import jobs_linkedin
     
     if raw is None:
-        raw = jobs_linkedin(user_id, location=location)
+        raw = jobs_linkedin(user_id, location=location, keywords=keywords)
 
     return dedupe_linkedin_jobs(raw, saved_jobs)
 
 
 if __name__ == "__main__":
     # Jalankan dari root repo: PYTHONPATH=src .venv/bin/python -m get_job.dedupe_jobs
-    path = Path(".tmp/raw") / f"www.linkedin.com-{date.today().isoformat()}.json"
-    raw = load_jobs(path)
-    if not raw:
-        raise SystemExit("File raw hari ini belum ada. Jalankan dulu:\nPYTHONPATH=src .venv/bin/python -m get_job.fetch.jobs_linkedin")
-
     out_path = Path(".tmp/dedupe") / f"www.linkedin.com-{date.today().isoformat()}.json"
     existing = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else []
     saved_jobs = {j["id"]: j for j in existing} if isinstance(existing, list) else existing
 
-    saved, added, skipped_dup, skipped_old = run_dedupe_linkedin(raw=raw, saved_jobs=saved_jobs)
+    saved, added, skipped_dup, skipped_old = run_dedupe_linkedin(saved_jobs=saved_jobs)
     save_jobs(out_path, list(saved.values()))
     print(f"Baru: {added} | Duplikat: {skipped_dup} | Terlalu lama: {skipped_old} | Total: {len(saved)}")

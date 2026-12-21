@@ -10,25 +10,19 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from db.profile import list_profiles, get_profile
-from db.users import get_user 
-
 
 ID_USER_1 = '6b20b3a89e8b29456a048725'
 ID_USER_2 = '6b20b3f89e8b29456a048726'
 
 
 SEARCH_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+_PORTFOLIO_PATH = Path(__file__).resolve().parents[3] / "portfolio.json"
 
 def get_user_keywords(user_id: str) -> tuple[list[str], str]:
-    user = get_user(user_id)
-    if not user or user.get("status") != "approved":
+    if not _PORTFOLIO_PATH.exists():
         return [], ""
 
-    profile = get_profile(user["_id"])
-    if not profile:
-        return [], ""
-
+    profile = json.loads(_PORTFOLIO_PATH.read_text(encoding="utf-8"))
     keywords = [kw.strip() for kw in (profile.get("search_keywords") or []) if kw.strip()]
     raw_loc = (profile.get("location") or "Indonesia").strip()
     location = raw_loc.split(",")[-1].strip() or "Indonesia"
@@ -128,11 +122,13 @@ def jobs_linkedin(
     user_id: str,
     location: str = "",
     skip_keys: set[str] | tuple[str, ...] = (),
+    keywords: list[str] | None = None,
 ) -> dict[str, list[dict]]:
     """Fetch kartu lowongan LinkedIn per keyword. Return dict {cache_key: [job, ...]} tanpa tulis ke disk."""
-    keywords, user_location = get_user_keywords(user_id)
-    if not keywords:
-        raise ValueError("Keywords kosong atau user belum approved.")
+    if keywords is None:
+        keywords, user_location = get_user_keywords(user_id)
+    else:
+        user_location = "Indonesia"
 
     loc = (location or user_location).strip() or "Indonesia"
     results: dict[str, list[dict]] = {}

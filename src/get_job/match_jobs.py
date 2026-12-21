@@ -5,11 +5,8 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 from db.job import get_jobs_by_ids
-from db.profile import get_profile
 from db.user_jobs import pending_score_job_ids, update_user_job_score
 
-ID_USER_1 = '6b20b3a89e8b29456a048725'
-ID_USER_2 = '6b20b3f89e8b29456a048726'
 
 _MODEL_NAME = "all-MiniLM-L6-v2"
 _model: SentenceTransformer | None = None
@@ -42,11 +39,15 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / denom) if denom else 0.0
 
 
-def score_user_jobs(user_id: str, job_ids: list[str] | None = None) -> list[dict]:
+def score_user_jobs(profile: dict, job_ids: list[str] | None = None) -> list[dict]:
     """Hitung skor kecocokan untuk lowongan pending user dan simpan ke user_jobs."""
-    profile = get_profile(user_id)
     if not profile:
         raise ValueError("Profil CV belum ada. Kirim CV/PDF dulu.")
+
+    if not profile['user_id']:
+        raise ValueError("Profil tidak ada user_id")
+
+    user_id = profile['user_id']
 
     ids = job_ids if job_ids is not None else pending_score_job_ids(user_id)
     if not ids:
@@ -70,7 +71,8 @@ def score_user_jobs(user_id: str, job_ids: list[str] | None = None) -> list[dict
     return scored
 
 
-def score_dedupe_file(user_id: str, dedupe_path: Path, out_path: Path) -> list[dict]:
+_PORTFOLIO_PATH = Path(__file__).resolve().parents[3] / "portfolio.json"
+def score_dedupe_file(dedupe_path: Path, out_path: Path) -> list[dict]:
     """Hitung skor dari file .tmp/dedupe (validasi semua detail selesai), simpan ke .tmp/user_jobs."""
     if not dedupe_path.exists():
         raise SystemExit(
@@ -78,9 +80,14 @@ def score_dedupe_file(user_id: str, dedupe_path: Path, out_path: Path) -> list[d
             "PYTHONPATH=src .venv/bin/python -m get_job.fetch_detail.job_linkedin"
         )
 
-    profile = get_profile(user_id)
+    profile = json.loads(_PORTFOLIO_PATH.read_text(encoding="utf-8"))
     if not profile:
         raise ValueError("Profil CV belum ada. Kirim CV/PDF dulu.")
+
+    if not profile['user_id']:
+        raise ValueError("Profil tidak ada user_id")
+
+    user_id = profile['user_id']
 
     raw_jobs = json.loads(dedupe_path.read_text(encoding="utf-8"))
     jobs: list[dict] = list(raw_jobs.values()) if isinstance(raw_jobs, dict) else raw_jobs
@@ -126,7 +133,7 @@ if __name__ == "__main__":
     today = date.today().isoformat()
     dedupe_path = Path(".tmp/dedupe") / f"www.linkedin.com-{today}.json"
     out_path = Path(".tmp/user_jobs") / f"www.linkedin.com-{today}.json"
-    scored = score_dedupe_file(ID_USER_2, dedupe_path, out_path)
+    scored = score_dedupe_file(dedupe_path, out_path)
     print(f"Selesai scoring {len(scored)} lowongan -> {out_path}")
     for row in scored[:10]:
         print(f"{row['score']:.4f} | {row['job_id']}")

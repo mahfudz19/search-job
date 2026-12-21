@@ -18,7 +18,7 @@ def _jobs_col():
 
 
 def _user_ref(user_id: str) -> ObjectId | str:
-    return ObjectId(user_id) if ObjectId.is_valid(user_id) else user_id
+    return str(user_id).strip()
 
 
 def bulk_upsert_user_jobs(user_id: str, jobs: list[dict]) -> dict:
