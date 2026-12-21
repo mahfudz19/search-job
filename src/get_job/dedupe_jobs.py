@@ -229,14 +229,15 @@ def run_dedupe_linkedin(
 
 if __name__ == "__main__":
     # Jalankan dari root repo: PYTHONPATH=src .venv/bin/python -m get_job.dedupe_jobs
-    path =  Path(".tmp/raw") / f"www.linkedin.com-{date.today().isoformat()}.json"
+    path = Path(".tmp/raw") / f"www.linkedin.com-{date.today().isoformat()}.json"
     raw = load_jobs(path)
     if not raw:
         raise SystemExit("File raw hari ini belum ada. Jalankan dulu:\nPYTHONPATH=src .venv/bin/python -m get_job.fetch.jobs_linkedin")
 
     out_path = Path(".tmp/dedupe") / f"www.linkedin.com-{date.today().isoformat()}.json"
-    saved_jobs = load_jobs(out_path)
+    existing = json.loads(out_path.read_text(encoding="utf-8")) if out_path.exists() else []
+    saved_jobs = {j["id"]: j for j in existing} if isinstance(existing, list) else existing
 
-    saved, added, skipped_dup, skipped_old = run_dedupe_linkedin(raw=raw)
-    save_jobs(out_path, saved)
+    saved, added, skipped_dup, skipped_old = run_dedupe_linkedin(raw=raw, saved_jobs=saved_jobs)
+    save_jobs(out_path, list(saved.values()))
     print(f"Baru: {added} | Duplikat: {skipped_dup} | Terlalu lama: {skipped_old} | Total: {len(saved)}")

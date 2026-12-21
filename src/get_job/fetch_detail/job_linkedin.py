@@ -2,7 +2,8 @@ import json
 import random
 import re
 import time
-
+from datetime import date
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
 from bs4 import BeautifulSoup
@@ -160,8 +161,56 @@ def fetch_linkedin_detail(job_id: str) -> dict | None:
         return {"id": f"linkedin:{job_id.removeprefix('linkedin:')}", "detail_status": "failed"}
     return parse_job_detail(html, job_id)
 
+def enrich_dedupe_file(path: Path) -> None:
+    """Ambil detail semua lowongan pending di file dedupe (tanpa batas batch), simpan per item."""
+    if not path.exists():
+        raise SystemExit(
+            f"File {path} belum ada. Jalankan dulu:\n"
+            "PYTHONPATH=src .venv/bin/python -m get_job.dedupe_jobs"
+        )
+
+    jobs: list[dict] = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(jobs, dict):
+        jobs = list(jobs.values())
+
+    done = failed = 0
+    stopped = False
+    tmp_path = path.with_suffix(".json.tmp")
+
+    for job in jobs:
+        if job.get("detail_status") != "pending":
+            continue
+        jid = str(job["id"])
+        try:
+            detail = fetch_linkedin_detail(jid)
+        except Exception as e:
+            print(f"[{jid}] error parse: {e}")
+            job["detail_status"] = "error"
+            failed += 1
+        else:
+            if detail is None:
+                stopped = True
+                break
+            job.update(detail)
+            if detail.get("detail_status") == "done":
+                done += 1
+            else:
+                failed += 1
+
+        tmp_path.write_text(json.dumps(jobs, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp_path.replace(path)
+
+    remaining = sum(1 for j in jobs if j.get("detail_status") == "pending")
+    status = "berhenti sementara (rate limit)" if stopped else "selesai"
+    print(f"\n[{status}] Berhasil: {done} | Gagal: {failed} | Sisa pending: {remaining} -> {path}")
+
+
 if __name__ == "__main__":
+    # Jalankan dari root repo: PYTHONPATH=src .venv/bin/python -m get_job.fetch_detail.job_linkedin
     import sys
 
-    job_id = sys.argv[1] if len(sys.argv) > 1 else "4503955221"
-    print(json.dumps(fetch_linkedin_detail(job_id), ensure_ascii=False, indent=2))
+    if len(sys.argv) > 1 and sys.argv[1].removeprefix("linkedin:").isdigit():
+        print(json.dumps(fetch_linkedin_detail(sys.argv[1]), ensure_ascii=False, indent=2))
+    else:
+        target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(".tmp/dedupe") / f"www.linkedin.com-{date.today().isoformat()}.json"
+        enrich_dedupe_file(target)
