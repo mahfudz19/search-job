@@ -32,13 +32,6 @@ def ensure_indexes(db):
     db["transactions"].create_index([("user_id", 1), ("book", 1), ("occurred_at", -1)])
     db["transactions"].create_index([("user_id", 1), ("book", 1), ("type", 1), ("occurred_at", -1)])
     _ensure_external_id_index(db["transactions"])
-    db["jobs"].create_index("id", unique=True)
-    db["jobs"].create_index("status")
-    db["jobs"].create_index([("title_key", 1), ("company_key", 1)])
-    db["jobs"].create_index("desc_key")
-    db["jobs"].create_index([("detail_status", 1), ("first_seen", 1)])
-    db["user_jobs"].create_index([("user_id", 1), ("job_id", 1)], unique=True)
-    db["user_jobs"].create_index([("user_id", 1), ("status", 1), ("score", -1)])
 
 
 def get_db():

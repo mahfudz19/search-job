@@ -17,11 +17,6 @@ search-job/
     │   ├── persona.py
     │   ├── jobs.py
     │   └── calendar.py
-    ├── get_job/
-    │   ├── dedupe_jobs.py      # Deduplikasi & filter umur lowongan
-    │   ├── match_jobs.py       # Hitung kecocokan profil & simpan ke MongoDB (jobs)
-    │   └── fetch/
-    │       └── jobs_adzuna.py  # Ambil lowongan dari Adzuna API
     └── utils/
         └── responseAiToText.py
 ```
