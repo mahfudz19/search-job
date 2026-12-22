@@ -35,17 +35,25 @@ jobs:
 
       - name: Prepare env.yaml from ENV_VARS environment secrets
         env:
-          SECRETS_JSON: ${{ toJSON(secrets) }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALLOWED_CHAT_ID: ${{ secrets.ALLOWED_CHAT_ID }}
+          DB_URL: ${{ secrets.DB_URL }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          GET_JOB_API_URL: ${{ secrets.GET_JOB_API_URL }}
+          GET_JOB_API_KEY: ${{ secrets.GET_JOB_API_KEY }}
+          TICK_SECRET: ${{ secrets.TICK_SECRET }}
         run: |
           python3 -c '
-          import os, json, sys
-          data = json.loads(os.environ["SECRETS_JSON"])
-          skip = {"GITHUB_TOKEN", "GCP_PROJECT_ID", "GCP_SA_KEY", "ENV_VARS"}
-          env_vars = {k: str(v).strip() for k, v in data.items() if k not in skip and v}
-          if not env_vars:
-              sys.exit("ERROR: Tidak ada secret di environment ENV_VARS")
+          import os, json
+          keys = ["TELEGRAM_BOT_TOKEN", "ALLOWED_CHAT_ID", "DB_URL", "AI_BASE_URL", "AI_API_KEY",
+                  "AI_MODEL", "GET_JOB_API_URL", "GET_JOB_API_KEY", "TICK_SECRET"]
+          data = {k: os.environ[k].strip() for k in keys if os.environ.get(k, "").strip()}
+          if "TELEGRAM_BOT_TOKEN" not in data:
+              raise SystemExit("ERROR: TELEGRAM_BOT_TOKEN belum diisi di ENV_VARS")
           with open("env.yaml", "w") as f:
-              json.dump(env_vars, f)
+              json.dump(data, f)
           '
 
       - name: Deploy to Cloud Run (Always Free)
