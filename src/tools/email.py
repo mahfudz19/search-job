@@ -1,3 +1,6 @@
+
+import html
+import re
 import base64
 import json
 from email.message import EmailMessage
@@ -43,17 +46,31 @@ def _headers_map(payload: dict) -> dict[str, str]:
     return {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
 
 
+def _clean_html(raw_html: str) -> str:
+    text = re.sub(r"(?is)<(style|script)\b[^>]*>.*?</\1>", " ", raw_html)
+    text = re.sub(r"(?i)<(br|p|div|tr|li|h[1-6])\b[^>]*>", "\n", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def _decode_b64(data: str) -> str:
+    return base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="replace")
+
 def _extract_text(payload: dict) -> str:
-    if payload.get("mimeType") == "text/plain" and payload.get("body", {}).get("data"):
-        raw = base64.urlsafe_b64decode(payload["body"]["data"] + "==")
-        return raw.decode("utf-8", errors="replace")
-    for part in payload.get("parts", []):
-        text = _extract_text(part)
-        if text:
-            return text
-    if payload.get("body", {}).get("data"):
-        raw = base64.urlsafe_b64decode(payload["body"]["data"] + "==")
-        return raw.decode("utf-8", errors="replace")
+    mime = payload.get("mimeType", "")
+    data = payload.get("body", {}).get("data")
+    if mime == "text/plain" and data:
+        return _decode_b64(data)
+    if mime == "text/html" and data:
+        return _clean_html(_decode_b64(data))
+    for target in ("text/plain", "text/html"):
+        for part in payload.get("parts", []):
+            if part.get("mimeType", "").startswith(("text/", "multipart/")):
+                text = _extract_text(part) if target == "text/plain" or part.get("mimeType") != "text/plain" else ""
+                if text:
+                    return text
     return ""
 
 
@@ -74,8 +91,10 @@ def send_draft(draft_id: str, user_id: str | None = None) -> dict:
     """Dipanggil tombol Kirim di bot (tanpa LLM); tool AI tidak bisa mengirim langsung."""
     return _api("POST", "/drafts/send", body={"id": draft_id}, user_id=user_id) or {}
 
+
 def discard_draft(draft_id: str, user_id: str | None = None) -> None:
     _api("DELETE", f"/drafts/{quote(draft_id, safe='')}", user_id=user_id)
+
 
 @tool(
     "gmail",
