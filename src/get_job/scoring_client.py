@@ -39,3 +39,20 @@ async def score_jobs(user_id: str, profile: dict) -> dict:
             raise ValueError(data.get("error", f"HTTP {res.status_code}"))
         res.raise_for_status()
         return data  # {"run_id": ..., "count": ..., "top": [...]}
+
+
+_STATUSES = ("new", "approved", "rejected", "applied", "interview", "offer")
+async def list_scored_jobs(user_id: str, limit: int = 20) -> list[dict]:
+    """API default hanya status 'new', jadi ambil tiap status lalu gabung & urutkan skor tertinggi."""
+    jobs: list[dict] = []
+    async with httpx.AsyncClient(timeout=15) as client:
+        for status in _STATUSES:
+            res = await client.get(
+                f"{BASE_URL}/jobs",
+                headers=_headers(),
+                params={"user_id": user_id, "status": status, "min_score": 0, "limit": 100},
+            )
+            res.raise_for_status()
+            jobs += res.json()["jobs"]
+    jobs.sort(key=lambda j: j["score"], reverse=True)
+    return jobs[:limit]

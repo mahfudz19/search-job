@@ -1,156 +1,240 @@
 import asyncio
 import logging
-import random
-import time
+from typing import Awaitable, Callable
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.error import BadRequest
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes, ExtBot
 
 from bot.auth import get_user_id, is_allowed_chat, require_auth
 from bot.chat import reply
 from db.profile import get_profile
+from get_job.scoring_client import PendingDetailsError, score_jobs, list_scored_jobs
 from get_job.scraping_client import trigger_search, wait_run
 from get_job.scraping_detail_client import trigger_details
-from get_job.scoring_client import score_jobs, PendingDetailsError
-
 
 log = logging.getLogger(__name__)
-_LINKEDIN_LOCK = asyncio.Lock()
 _BATCH_SIZE = 10
-_START_GAP = (10.0, 18.0)
+_MAX_BATCHES = 20  # pengaman loop detail; sisanya dilanjutkan lewat tombol
+_SCORE_TRIES = 3
+_SCORE_RETRY_GAP = 15.0
+_BUSY = "⏳ Sistem sedang melayani permintaan lain. Coba lagi dalam beberapa menit."
+_ERR = "⚠️ Terjadi kendala teknis. Coba lagi nanti."
+_STAGE_TEXT = {"pencarian": "mencari lowongan", "detail": "mengambil detail lowongan", "skor": "menghitung kecocokan"}
 
+_active: dict[str, str] = {}  # user_id -> tahap yang sedang berjalan; cegah proses ganda per user
 
-async def _run_detail_bg(bot: ExtBot[None], chat_id: int, user_id: str = "system") -> None:
+def _claim(user_id: str, stage: str) -> bool:
+    if user_id in _active:
+        return False
+    _active[user_id] = stage
+    return True
+
+def _busy_text(user_id: str) -> str:
+    return f"⏳ Permintaanmu masih diproses ({_STAGE_TEXT.get(_active.get(user_id), 'berjalan')}). Hasil akan dikirim di chat ini."
+
+class _Progress:
+    """Satu pesan progres yang di-edit. `end` mengirim pesan baru agar user dapat notifikasi."""
+
+    def __init__(self, bot: ExtBot[None], chat_id: int):
+        self.bot, self.chat_id, self.msg, self.head = bot, chat_id, None, ""
+
+    async def set(self, text: str) -> None:
+        text = self.head + text
+        if self.msg is not None:
+            try:
+                await self.msg.edit_text(text)
+                return
+            except BadRequest as e:
+                if "not modified" in str(e).lower():
+                    return
+        self.msg = await self.bot.send_message(chat_id=self.chat_id, text=text)
+
+    async def end(self, text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+        await self.bot.send_message(chat_id=self.chat_id, text=text, reply_markup=markup)
+
+def _continue_kb(remaining: int | None, with_close: bool = True) -> InlineKeyboardMarkup:
+    label = f"▶️ Lanjut ({min(remaining, _BATCH_SIZE)})" if remaining else "▶️ Coba lagi"
+    buttons = [InlineKeyboardButton(label, callback_data="jobdet:next")]
+    if with_close:
+        buttons.append(InlineKeyboardButton("🏁 Selesai", callback_data="jobdet:done"))
+    return InlineKeyboardMarkup([buttons])
+
+_RETRY_SCORE_KB = InlineKeyboardMarkup([[InlineKeyboardButton("🔄 Coba lagi", callback_data="jobdet:score")]])
+
+async def _run(bot: ExtBot[None], chat_id: int, user_id: str, work: Callable[[_Progress], Awaitable[None]]) -> None:
+    p = _Progress(bot, chat_id)
     try:
-        started = await trigger_details(user_id=user_id, limit=_BATCH_SIZE)
-        run = await wait_run(started["run_id"], timeout=300.0)
-    except RuntimeError as e:  # 409 antrean sedang berjalan
-        await bot.send_message(chat_id=chat_id, text=f"⏳ {e}")
-        return
+        await work(p)
     except Exception as e:
-        log.exception("gagal batch detail: %s", e)
-        await bot.send_message(chat_id=chat_id, text=f"⚠️ Batch detail gagal: {e}")
+        log.exception("proses job user %s terhenti: %s", user_id, e)
+        await p.end(_ERR)
+    finally:
+        _active.pop(user_id, None)
+
+async def _score_step(p: _Progress, user_id: str) -> None:
+    """Stage 3. Retry singkat jika server sibuk (409)."""
+    _active[user_id] = "skor"
+    profile = await asyncio.to_thread(get_profile, user_id)
+    if not profile:
+        await p.end("⚠️ Profilmu belum ada. Kirim CV (PDF atau DOCX) dulu, lalu coba lagi.")
         return
 
+    await p.set("⏳ Langkah 3 dari 3: menghitung kecocokan lowongan dengan profilmu...")
+    for attempt in range(1, _SCORE_TRIES + 1):
+        try:
+            res = await score_jobs(user_id, profile)
+            break
+        except PendingDetailsError as e:
+            await p.end(
+                f"⚠️ Masih ada {e.remaining_pending} lowongan yang detailnya belum diambil. Tekan Lanjut untuk mengambilnya dulu.",
+                _continue_kb(e.remaining_pending, with_close=False),
+            )
+            return
+        except RuntimeError as e:  # 409 detail/antrean masih berjalan
+            log.warning("score user %s sibuk (percobaan %s): %s", user_id, attempt, e)
+            if attempt == _SCORE_TRIES:
+                await p.end("⏳ Sistem masih sibuk. Tekan tombol di bawah untuk mencoba lagi.", _RETRY_SCORE_KB)
+                return
+            await p.set(f"⏳ Langkah 3 dari 3: sistem sibuk, mencoba lagi ({attempt}/{_SCORE_TRIES - 1})...")
+            await asyncio.sleep(_SCORE_RETRY_GAP)
+        except ValueError as e:  # 400 profil kurang lengkap / 503 ML belum terpasang
+            log.warning("score user %s ditolak: %s", user_id, e)
+            await p.end("⚠️ Kecocokan belum bisa dihitung. Pastikan CV sudah diunggah, atau coba lagi nanti.")
+            return
+
+    count = res.get("count", 0)
+    if count == 0:
+        await p.set("✅ Langkah 3 selesai.")
+        await p.end("✅ Tidak ada lowongan baru yang perlu dihitung kecocokannya.")
+        return
+
+    top = "\n".join(f"• {j['score'] * 100:.0f}% | {j.get('title')} - {j.get('company')}" for j in (res.get("top") or [])[:5])
+    await p.set("✅ Langkah 3 selesai.")
+    await p.end(
+        f"✅ Selesai! {count} lowongan sudah dihitung kecocokannya.\n\nPaling cocok untukmu:\n{top}\n\n"
+        "Ketik /list_job untuk melihat daftar dan cara melamar."
+    )
+
+async def _detail_loop(p: _Progress, user_id: str) -> None:
+    """Stage 2: ulangi batch sampai pending habis, lalu lanjut scoring. Berhenti jika rate limit / tanpa kemajuan."""
+    _active[user_id] = "detail"
+    done_t = failed_t = 0
+    remaining: int | None = None
+
+    for _ in range(_MAX_BATCHES):
+        sisa = "" if remaining is None else f", {remaining} lagi menunggu"
+        await p.set(f"⏳ Langkah 2 dari 3: mengambil detail lowongan ({done_t} selesai{sisa})...")
+        try:
+            started = await trigger_details(user_id=user_id, limit=_BATCH_SIZE)
+        except RuntimeError as e:  # 409 antrean dipakai proses lain
+            log.warning("detail user %s sibuk: %s", user_id, e)
+            await p.end(f"{_BUSY} Tekan tombol untuk mencoba lagi.", _continue_kb(remaining))
+            return
+        run = await wait_run(started["run_id"], interval=5.0, timeout=300.0)
+        if run.get("status") == "failed":
+            log.warning("batch detail gagal: %s", run.get("error"))
+            await p.end(f"{_ERR} Tekan tombol untuk mencoba lagi.", _continue_kb(remaining))
+            return
+
+        r = run.get("result") or {}
+        done, failed, remaining = r.get("done", 0), r.get("failed", 0), r.get("remaining_pending", 0)
+        done_t, failed_t = done_t + done, failed_t + failed
+        stopped = r.get("stopped", False) or run.get("status") == "partial"
+
+        if remaining == 0:
+            skip = f" ({failed_t} tidak bisa diambil dan dilewati)" if failed_t else ""
+            p.head += f"✅ Langkah 2 selesai: {done_t} detail lowongan berhasil diambil{skip}.\n"
+            await _score_step(p, user_id)
+            return
+        if stopped or done + failed == 0:
+            if stopped:
+                why = "⏸ LinkedIn sedang membatasi permintaan, jadi pengambilan dijeda sementara."
+            else:
+                why = "⏸ Belum ada detail yang bisa diambil saat ini."
+            await p.end(
+                f"{why}\n{done_t} lowongan sudah diambil, {remaining} masih menunggu. Tekan Lanjut beberapa menit lagi.",
+                _continue_kb(remaining),
+            )
+            return
+
+    await p.end(
+        f"⏸ Sudah {_MAX_BATCHES} batch diambil sekali jalan. {remaining} lowongan masih menunggu. Tekan Lanjut untuk melanjutkan.",
+        _continue_kb(remaining),
+    )
+
+async def _search_flow(p: _Progress, user_id: str, run_id: str) -> None:
+    """Stage 1 -> otomatis lanjut Stage 2 (jika ada pending) atau Stage 3."""
+    await p.set("🔎 Langkah 1 dari 3: mencari lowongan baru di LinkedIn...")
+    run = await wait_run(run_id, interval=5.0, timeout=300.0)
     if run.get("status") == "failed":
-        await bot.send_message(chat_id=chat_id, text=f"⚠️ Batch detail gagal: {run.get('error') or 'unknown error'}")
+        log.warning("pencarian gagal: %s", run.get("error"))
+        await p.end(f"{_ERR} Coba /cari_job lagi nanti.")
         return
 
     r = run.get("result") or {}
-    done = r.get("done", 0)
-    failed = r.get("failed", 0)
-    stopped = r.get("stopped", False) or run.get("status") == "partial"
-    remaining = r.get("remaining_pending", 0)
-
-    if done == 0 and failed == 0 and not stopped:
-        return
-
-    status = "⏸ Berhenti sementara (rate limit)" if stopped else "✅ Batch detail selesai"
-    text = f"{status}\nBerhasil: {done} | Gagal: {failed} | Sisa pending: {remaining}"
-
-    buttons = []
-    if remaining > 0:
-        buttons.append(InlineKeyboardButton(f"▶️ Lanjut ({min(remaining, _BATCH_SIZE)})", callback_data="jobdet:next"))
+    pending = r.get("pending_details", 0)
+    baru = r.get("upserted_user", 0)
+    p.head = (
+        f"✅ Langkah 1 selesai: {baru} lowongan baru untukmu.\n"
+        if baru
+        else "✅ Langkah 1 selesai: belum ada lowongan baru.\n"
+    )
+    if pending:
+        await _detail_loop(p, user_id)
     else:
-        text += "\n\nSemua detail selesai diambil! Jalankan /scoring_job untuk menghitung skor kecocokan."
-    buttons.append(InlineKeyboardButton("🏁 Selesai", callback_data="jobdet:done"))
-    await bot.send_message(chat_id=chat_id, text=text, reply_markup=InlineKeyboardMarkup([buttons]))
-
+        await _score_step(p, user_id)
 
 async def cari_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await require_auth(update):
         return
 
     user_id = get_user_id(update)
-    profile = await asyncio.to_thread(get_profile, user_id)
-    keywords = (profile or {}).get("search_keywords") or []
-    if not keywords:
-        await reply(update.message, "⚠️ Keyword pencarian belum ada. Kirim CV/PDF dulu agar keyword terisi.")
+    if not _claim(user_id, "pencarian"):
+        await reply(update.message, _busy_text(user_id))
         return
 
-    location = " ".join(context.args or []).strip()
-    await reply(update.message, "⏳ Mencari lowongan LinkedIn...")
-
+    launched = False
     try:
-        started = await trigger_search(user_id, keywords, location)
-        run = await wait_run(started["run_id"])
-    except RuntimeError as e:  # 409 antrean sedang berjalan
-        await reply(update.message, f"⏳ {e}")
-        return
-    except Exception as e:
-        log.error("gagal cari_job user %s: %s", user_id, e)
-        await reply(update.message, f"Gagal mencari lowongan: {e}")
-        return
+        profile = await asyncio.to_thread(get_profile, user_id)
+        keywords = (profile or {}).get("search_keywords") or []
+        if not keywords:
+            await reply(update.message, "⚠️ Kamu belum punya kata kunci pencarian. Kirim CV dulu (PDF atau DOCX), lalu coba /cari_job lagi.")
+            return
 
-    if run.get("status") == "failed":
-        await reply(update.message, f"Gagal mencari lowongan: {run.get('error') or 'unknown error'}")
-        return
+        location = " ".join(context.args or []).strip()
+        try:
+            started = await trigger_search(user_id, keywords, location)
+        except RuntimeError as e:  # 409 antrean dipakai proses lain
+            log.warning("cari_job user %s sibuk: %s", user_id, e)
+            await reply(update.message, _BUSY)
+            return
+        except Exception as e:
+            log.error("gagal cari_job user %s: %s", user_id, e)
+            await reply(update.message, _ERR)
+            return
 
-    r = run.get("result") or {}
-    pending = r.get("pending_details", 0)
-    msg = (
-        f"✅ Stage 1 selesai! Baru untukmu: {r.get('upserted_user', 0)} "
-        f"(baru di DB global: {r.get('upserted_global', 0)} | "
-        f"duplikat: {r.get('skipped_dup', 0)} | lama: {r.get('skipped_old', 0)})"
-    )
-    if pending:
-        msg += f"\n⏳ Mengambil detail {min(pending, _BATCH_SIZE)}/{pending} lowongan di belakang layar..."
-        await reply(update.message, msg)
-        context.application.create_task(_run_detail_bg(context.bot, update.effective_chat.id))
-    else:
-        await reply(update.message, msg + "\nSemua detail sudah tersedia. Jalankan /scoring_job untuk menghitung skor kecocokan.")
-
+        await reply(update.message, "🔎 Mencari lowongan baru untukmu. Setiap langkah selesai, saya kabari di chat ini.")
+        run_id = started["run_id"]
+        context.application.create_task(
+            _run(context.bot, update.effective_chat.id, user_id, lambda p: _search_flow(p, user_id, run_id))
+        )
+        launched = True
+    finally:
+        if not launched:
+            _active.pop(user_id, None)
 
 async def scoring_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await require_auth(update):
         return
 
     user_id = get_user_id(update)
-    profile = await asyncio.to_thread(get_profile, user_id)
-    if not profile:
-        await reply(update.message, "⚠️ Profil belum ada. Kirim CV/PDF dulu sebelum /scoring_job.")
+    if not _claim(user_id, "skor"):
+        await reply(update.message, _busy_text(user_id))
         return
-
-    await reply(update.message, "⏳ Menghitung skor kecocokan lowongan...")
-    try:
-        res = await score_jobs(user_id, profile)
-    except PendingDetailsError as e:
-        pending = e.remaining_pending
-        kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"▶️ Lanjut Detail ({min(pending, _BATCH_SIZE)})", callback_data="jobdet:next"),
-        ]])
-        await reply(
-            update.message,
-            f"⚠️ Belum semua lowongan selesai diambil detailnya (sisa pending: {pending}).\n"
-            "Selesaikan pengambilan detail dulu sebelum menjalankan /scoring_job:",
-            reply_markup=kb,
-        )
-        return
-    except RuntimeError as e:  # 409 detail masih berjalan
-        await reply(update.message, f"⏳ {e}. Tunggu sampai selesai sebelum /scoring_job.")
-        return
-    except ValueError as e:  # 400 profil kurang lengkap / 503 ML belum terpasang
-        await reply(update.message, f"⚠️ {e}")
-        return
-    except Exception as e:
-        log.error("gagal scoring_job user %s: %s", user_id, e)
-        await reply(update.message, f"Gagal menghitung skor: {e}")
-        return
-
-    count = res.get("count", 0)
-    if count == 0:
-        await reply(update.message, "✅ Semua detail sudah selesai dan tidak ada lowongan baru yang perlu di-score.")
-        return
-
-    top = "\n".join(
-        f"• {j['score']:.2f} | {j.get('title')} - {j.get('company')}"
-        for j in (res.get("top") or [])[:5]
+    context.application.create_task(
+        _run(context.bot, update.effective_chat.id, user_id, lambda p: _score_step(p, user_id))
     )
-    await reply(
-        update.message,
-        f"✅ Scoring selesai ({count} lowongan).\n\nTop cocok:\n{top}\n\nKetik /lowongan untuk melihat detail & cara melamar.",
-    )
-
 
 async def on_detail_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -160,14 +244,43 @@ async def on_detail_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     action = query.data.split(":", 1)[1]
     if action == "done":
-        await query.edit_message_text(f"{query.message.text}\n\n🏁 Ditutup.")
+        await query.edit_message_text(f"{query.message.text}\n\n🏁 Selesai.")
         return
 
-    await query.edit_message_text(f"{query.message.text}\n\n⏳ Melanjutkan batch berikutnya...")
-    context.application.create_task(_run_detail_bg(context.bot, query.message.chat.id))
+    user_id = get_user_id(update)
+    if not _claim(user_id, "detail"):
+        await reply(query.message, _busy_text(user_id))
+        return
+
+    step = _score_step if action == "score" else _detail_loop
+    context.application.create_task(
+        _run(context.bot, query.message.chat.id, user_id, lambda p: step(p, user_id))
+    )
+    await query.edit_message_text(f"{query.message.text}\n\n⏳ Melanjutkan...")
+
+
+async def list_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await require_auth(update):
+        return
+    await reply(update.message, f"⏳ Mengambil data... ")
+    try:
+        jobs = await list_scored_jobs(get_user_id(update))
+    except Exception as e:
+        log.error("gagal list_job user %s: %s", get_user_id(update), e)
+        await reply(update.message, _ERR)
+        return
+    if not jobs:
+        await reply(update.message, "Belum ada lowongan yang sudah dihitung kecocokannya. Jalankan /cari_job dulu.")
+        return
+    lines = [
+        f"{i}. {round(j['score'] * 100)}% | {j.get('title')} - {j.get('company')}\n   {j.get('apply_url') or '-'}"
+        for i, j in enumerate(jobs, 1)
+    ]
+    await reply(update.message, f"📋 Lowongan paling cocok untukmu ({len(jobs)}):\n\n" + "\n\n".join(lines))
 
 
 def register(app: Application) -> None:
     app.add_handler(CommandHandler("cari_job", cari_job))
     app.add_handler(CommandHandler("scoring_job", scoring_job))
+    app.add_handler(CommandHandler("list_job", list_job))
     app.add_handler(CallbackQueryHandler(on_detail_button, pattern=r"^jobdet:"))
