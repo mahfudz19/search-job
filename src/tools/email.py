@@ -58,6 +58,7 @@ def _clean_html(raw_html: str) -> str:
 def _decode_b64(data: str) -> str:
     return base64.urlsafe_b64decode(data + "==").decode("utf-8", errors="replace")
 
+
 def _extract_text(payload: dict) -> str:
     mime = payload.get("mimeType", "")
     data = payload.get("body", {}).get("data")

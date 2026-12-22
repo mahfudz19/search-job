@@ -24,18 +24,13 @@ log = logging.getLogger(__name__)
 ALLOWED_CHAT_ID = int(os.environ["ALLOWED_CHAT_ID"])
 
 _HELP_TEXT = (
-    "Bot aktif. Perintah yang tersedia (0 token):\n"
-    "• /keuangan — rekap, buku kas, kategori & batasan fitur\n"
-    "• /jadwal — lihat, pause, atau hapus jadwal otomatis\n"
-    "• /profile — lihat & ubah profil akun\n"
-    "• /login — hubungkan akun Google (Gmail & Calendar)\n"
-    "• /logout — putus koneksi akun Google\n"
-    "• /help — tampilkan daftar perintah ini\n\n"
-    "Atau kirim chat biasa untuk:\n"
-    "• Cek / tambah / hapus agenda Google Calendar\n"
-    "• Cek / baca / buat draft email Gmail\n"
-    "• Buat / ubah jadwal otomatis harian\n"
-    "• Ubah persona atau memori bot"
+    "Tinggal chat aja langsung (teks, foto struk, atau voice):\n"
+    "• Catat & rekap keuangan + scan mutasi Gmail\n"
+    "• Export laporan ke Excel / CSV / PDF / Word\n"
+    "• Cek & atur Gmail / Google Calendar\n"
+    "• Bikin jadwal otomatis & atur gaya bot\n\n"
+    "Shortcut gratis (0 token):\n"
+    "/keuangan · /jadwal · /profile · /login · /logout"
 )
 
 
