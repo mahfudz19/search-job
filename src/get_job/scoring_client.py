@@ -1,8 +1,12 @@
+import os
 import httpx
 
-from get_job.scoring_client import BASE_URL, _headers
-
+BASE_URL = os.environ.get("GET_JOB_API_URL", "http://localhost:1001").rstrip("/")
+API_KEY = os.environ.get("GET_JOB_API_KEY", "")
 _PROFILE_FIELDS = ("headline", "level", "best_fit_roles", "skills", "industries", "experience_years", "location")
+
+def _headers() -> dict[str, str]:
+    return {"X-Api-Key": API_KEY} if API_KEY else {}
 
 
 class PendingDetailsError(RuntimeError):
