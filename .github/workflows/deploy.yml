@@ -44,11 +44,22 @@ jobs:
           GET_JOB_API_URL: ${{ secrets.GET_JOB_API_URL }}
           GET_JOB_API_KEY: ${{ secrets.GET_JOB_API_KEY }}
           TICK_SECRET: ${{ secrets.TICK_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_REFRESH_TOKEN: ${{ secrets.GOOGLE_REFRESH_TOKEN }}
+          GOOGLE_CALENDAR_ID: ${{ secrets.GOOGLE_CALENDAR_ID }}
+          OAUTH_REDIRECT_URI: ${{ secrets.OAUTH_REDIRECT_URI }}
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          STT_BASE_URL: ${{ secrets.STT_BASE_URL }}
+          STT_API_KEY: ${{ secrets.STT_API_KEY }}
         run: |
           python3 -c '
           import os, json
           keys = ["TELEGRAM_BOT_TOKEN", "ALLOWED_CHAT_ID", "DB_URL", "AI_BASE_URL", "AI_API_KEY",
-                  "AI_MODEL", "GET_JOB_API_URL", "GET_JOB_API_KEY", "TICK_SECRET"]
+                  "AI_MODEL", "GET_JOB_API_URL", "GET_JOB_API_KEY", "TICK_SECRET",
+                  "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN", "GOOGLE_CALENDAR_ID",
+                  "OAUTH_REDIRECT_URI", "WEBHOOK_URL", "TOKEN_ENC_KEY", "STT_BASE_URL", "STT_API_KEY"]
           data = {k: os.environ[k].strip() for k in keys if os.environ.get(k, "").strip()}
           if "TELEGRAM_BOT_TOKEN" not in data:
               raise SystemExit("ERROR: TELEGRAM_BOT_TOKEN belum diisi di ENV_VARS")
