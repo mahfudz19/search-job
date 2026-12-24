@@ -16,6 +16,7 @@ from db.db import get_db
 from db.usage import add_usage, check_quota
 from db.users import DEFAULT_DAILY_TOKEN_LIMIT, get_user
 from tools import get_tool_context, require_scope, tool
+from tools.finance import label, rp, stash_pending
 from tools.email import _api, _extract_text, _headers_map
 from utils.responseAiToText import extract_ai_response, extract_ai_usage
 
@@ -255,14 +256,14 @@ def _extract_batch_llm(user_id: str, batch: list[dict], settings: dict) -> list[
     return items
 
 
-def _fetch_message_ids(query: str, max_emails: int) -> list[str]:
+def _fetch_message_ids(query: str, max_emails: int, user_id: str) -> list[str]:
     ids: list[str] = []
     page_token: str | None = None
     while len(ids) < max_emails:
         params: dict[str, str | int] = {"q": query, "maxResults": min(100, max_emails - len(ids))}
         if page_token:
             params["pageToken"] = page_token
-        res = _api("GET", "/messages", params=params) or {}
+        res = _api("GET", "/messages", params=params, user_id=user_id) or {}
         for ref in res.get("messages", []):
             if ref.get("id"):
                 ids.append(ref["id"])
@@ -272,43 +273,37 @@ def _fetch_message_ids(query: str, max_emails: int) -> list[str]:
     return ids
 
 
-@tool(
-    "email_finance_recap",
-    "Pindai email transaksi keuangan dalam rentang bulan/tanggal tertentu (default 12 bulan terakhir), "
-    "catat otomatis transaksi baru ke buku kas (anti-dobel via gmail:<id> dan transaksi manual yang sama), dan kembalikan rekap akurat dari database.",
-    {
-        "months": {"type": "integer", "description": "Jumlah bulan terakhir yang dipindai (default 12, maks 24)"},
-        "start_date": {"type": "string", "description": "Tanggal mulai YYYY-MM-DD (opsional, menimpa months)"},
-        "end_date": {"type": "string", "description": "Tanggal akhir YYYY-MM-DD inklusif (opsional)"},
-        "query": {"type": "string", "description": "Filter kata kunci Gmail tambahan (opsional)"},
-        "max_emails": {"type": "integer", "description": "Batas maksimum email dipindai (default 500, maks 1000)"},
-    },
-)
-def _email_finance_recap(args, pending_actions):
-    ctx = get_tool_context()
-    user_id = ctx.get("user_id")
-    if not user_id:
-        return {"error": "user_id tidak tersedia"}
-    if err := require_scope(pending_actions, "gmail"):
-        return err
+def format_progress(res: dict, n: int) -> str:
+    rec = res["recap"]
+    return (
+        f"📬 Putaran {n}: {res['newly_inserted']} transaksi baru dicatat, {res['processed_now']} email diproses.\n"
+        f"Sisa {res['remaining_emails']} email belum dipindai ({res['period']}).\n"
+        f"Rekap sementara: masuk {rp(rec['total_income'])}, keluar {rp(rec['total_expense'])}, saldo {rp(rec['balance'])}."
+    )
 
-    now = datetime.now(_WIB)
-    if args.get("start_date"):
-        start_dt = datetime.fromisoformat(args["start_date"].strip()).replace(tzinfo=_WIB)
-    else:
-        months = max(1, min(int(args.get("months") or 12), 24))
-        start_dt = (now - timedelta(days=30 * months)).replace(hour=0, minute=0, second=0, microsecond=0)
+def format_final(res: dict, rounds: int) -> str:
+    rec = res["recap"]
+    lines = [f"✅ Pemindaian selesai ({rounds} putaran, {res['period']}).",
+             f"Pemasukan: {rp(rec['total_income'])}", f"Pengeluaran: {rp(rec['total_expense'])}", f"Saldo: {rp(rec['balance'])}"]
+    for t, name in (("income", "Pemasukan"), ("expense", "Pengeluaran")):
+        cats = rec["by_category"].get(t) or {}
+        if cats:
+            lines.append(f"\n{name} per kategori:")
+            lines += [f"• {label(c)}: {rp(a)}" for c, a in cats.items()]
+    return "\n".join(lines)
 
-    if args.get("end_date"):
-        end_dt = datetime.fromisoformat(args["end_date"].strip()).replace(tzinfo=_WIB) + timedelta(days=1)
-    else:
-        end_dt = now + timedelta(days=1)
+def continue_action(user_id: str, params: dict, remaining: int, text: str) -> dict:
+    token = stash_pending(user_id, {"kind": "email_scan", **params})
+    return {
+        "label": f"Masih ada {remaining} email. Lanjutkan?",
+        "buttons": [("▶️ Lanjut 100", f"efin:one:{token}"), ("⏩ Lanjut sampai selesai", f"efin:all:{token}")],
+        "reply": text,
+    }
 
-    kw = (args.get("query") or "").strip() or _DEFAULT_QUERY
-    gmail_q = f"after:{start_dt:%Y/%m/%d} before:{end_dt:%Y/%m/%d} ({kw})"
-    max_emails = max(1, min(int(args.get("max_emails") or 500), _MAX_EMAILS))
-
-    all_ids = _fetch_message_ids(gmail_q, max_emails)
+def scan_email_finance(user_id: str, role: str | None, start_dt: datetime, end_dt: datetime, query: str, max_emails: int) -> dict:
+    """Satu putaran pindai (maks _MAX_NEW_PER_RUN email baru). Sinkron; tidak bergantung tool context."""
+    gmail_q = f"after:{start_dt:%Y/%m/%d} before:{end_dt:%Y/%m/%d} ({query})"
+    all_ids = _fetch_message_ids(gmail_q, max_emails, user_id)
     ext_candidates = [f"gmail:{mid}" for mid in all_ids]
     existing_ext = set(
         _tx_col().distinct("external_id", {"user_id": _user_ref(user_id), "external_id": {"$in": ext_candidates}})
@@ -329,7 +324,7 @@ def _email_finance_recap(args, pending_actions):
     mail_dates: dict[str, datetime] = {}
 
     for mid in new_ids:
-        msg = _api("GET", f"/messages/{quote(mid, safe='')}", params={"format": "full"}) or {}
+        msg = _api("GET", f"/messages/{quote(mid, safe='')}", params={"format": "full"}, user_id=user_id) or {}
         payload = msg.get("payload", {})
         hdrs = _headers_map(payload)
         subject = hdrs.get("subject", "")
@@ -368,7 +363,7 @@ def _email_finance_recap(args, pending_actions):
     for n, i in enumerate(range(0, len(llm_queue), _BATCH_SIZE)):
         if n >= _MAX_LLM_BATCHES:
             break
-        if ctx.get("role") != "admin" and not check_quota(user_id, limit, min_tokens=_MIN_BATCH_TOKENS)[0]:
+        if role != "admin" and not check_quota(user_id, limit, min_tokens=_MIN_BATCH_TOKENS)[0]:
             quota_stopped = True
             break
         chunk = llm_queue[i : i + _BATCH_SIZE]
@@ -414,10 +409,57 @@ def _email_finance_recap(args, pending_actions):
         "skipped_manual_duplicate": skipped_manual,
         "skipped_undated": undated,
         "remaining_emails": remaining,
+        "processed_now": len(done_ids),
+        "quota_stopped": quota_stopped,
         "recap": recap,
+    }
+
+@tool(
+    "email_finance_recap",
+    "Pindai email transaksi keuangan dalam rentang bulan/tanggal tertentu (default 12 bulan terakhir), "
+    "catat otomatis transaksi baru ke buku kas (anti-dobel via gmail:<id> dan transaksi manual yang sama), dan kembalikan rekap akurat dari database.",
+    {
+        "months": {"type": "integer", "description": "Jumlah bulan terakhir yang dipindai (default 12, maks 24)"},
+        "start_date": {"type": "string", "description": "Tanggal mulai YYYY-MM-DD (opsional, menimpa months)"},
+        "end_date": {"type": "string", "description": "Tanggal akhir YYYY-MM-DD inklusif (opsional)"},
+        "query": {"type": "string", "description": "Filter kata kunci Gmail tambahan (opsional)"},
+        "max_emails": {"type": "integer", "description": "Batas maksimum email dipindai (default 500, maks 1000)"},
+    },
+)
+def _email_finance_recap(args, pending_actions):
+    ctx = get_tool_context()
+    user_id = ctx.get("user_id")
+    if not user_id:
+        return {"error": "user_id tidak tersedia"}
+    if err := require_scope(pending_actions, "gmail"):
+        return err
+
+    now = datetime.now(_WIB)
+    if args.get("start_date"):
+        start_dt = datetime.fromisoformat(args["start_date"].strip()).replace(tzinfo=_WIB)
+    else:
+        months = max(1, min(int(args.get("months") or 12), 24))
+        start_dt = (now - timedelta(days=30 * months)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    if args.get("end_date"):
+        end_dt = datetime.fromisoformat(args["end_date"].strip()).replace(tzinfo=_WIB) + timedelta(days=1)
+    else:
+        end_dt = now + timedelta(days=1)
+
+    kw = (args.get("query") or "").strip() or _DEFAULT_QUERY
+    max_emails = max(1, min(int(args.get("max_emails") or 500), _MAX_EMAILS))
+    role = ctx.get("role")
+
+    res = scan_email_finance(user_id, role, start_dt, end_dt, kw, max_emails)
+    remaining = res["remaining_emails"]
+    if remaining > 0 and res["processed_now"] > 0:
+        params = {"start_dt": start_dt, "end_dt": end_dt, "query": kw, "max_emails": max_emails, "round": 1}
+        pending_actions.append(continue_action(user_id, params, remaining, format_progress(res, 1)))
+        return {**res, "note": "Tombol lanjut sudah dikirim ke user. Jangan panggil tool lagi."}
+    return {
+        **res,
         "note": "Rekap dihitung langsung dari database. Sampaikan ringkasan pemasukan, pengeluaran, saldo, dan rincian per kategori ke user. "
-        + ("Pemindaian belum selesai" + (" (kuota token hampir habis)" if quota_stopped else "")
-           + f": masih {remaining} email. Beri tahu user, rekap di atas belum final; minta user kirim 'lanjut' untuk melanjutkan (jangan panggil tool lagi sekarang). "
+        + ("Sisa email tidak bisa diproses sekarang" + (" (kuota token hampir habis)" if res["quota_stopped"] else "") + f": {remaining} email; rekap belum final. "
            if remaining > 0 else "Pemindaian selesai. ")
         + "Email PDF/gambar dan mata uang selain IDR tidak terbaca.",
     }

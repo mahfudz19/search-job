@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
@@ -27,6 +28,7 @@ from db.transactions import (
     update_transaction,
 )
 
+from tools.email_finance import continue_action, format_final, format_progress, scan_email_finance
 from tools.finance import commit_pending, format_tx, take_pending
 
 log = logging.getLogger(__name__)
@@ -560,6 +562,52 @@ async def handle_finance_input(update: Update, context: ContextTypes.DEFAULT_TYP
     return False
 
 
+@require_role("admin", "user")
+async def on_email_scan_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """efin:one:<token> = 1 putaran lagi (maks 100 email); efin:all:<token> = ulang otomatis sampai selesai. 0 token AI untuk alur tombol."""
+    query = update.callback_query
+    await query.answer()
+    _, mode, token = query.data.split(":", 2)
+    user_id = get_user_id(update)
+    params = take_pending(token, user_id)
+    if not params or params.get("kind") != "email_scan":
+        await query.edit_message_text("Tombol sudah kedaluwarsa. Minta bot pindai email lagi.")
+        return
+    await query.edit_message_reply_markup(reply_markup=None)
+
+    role = get_user_role(update.effective_user.id)
+    message = query.message
+    n = params.get("round", 1)
+    while True:
+        n += 1
+        try:
+            res = await asyncio.to_thread(
+                scan_email_finance, user_id, role,
+                params["start_dt"], params["end_dt"], params["query"], params["max_emails"],
+            )
+        except Exception as e:
+            log.exception("scan email finance gagal")
+            await reply(message, f"Pemindaian berhenti di putaran {n} ({type(e).__name__}: {e}). Tombol lanjut bisa dipakai lagi lewat chat 'pindai email keuangan'.")
+            return
+
+        remaining = res["remaining_emails"]
+        if remaining <= 0:
+            await reply(message, format_final(res, n))
+            return
+        if res["processed_now"] == 0 or res["quota_stopped"]:
+            why = "kuota token harian habis" if res["quota_stopped"] else "sisa email tidak bisa diproses"
+            await reply(message, f"{format_progress(res, n)}\n⚠️ Berhenti: {why}.")
+            return
+
+        params = {**params, "round": n}
+        if mode == "one":
+            act = continue_action(user_id, params, remaining, format_progress(res, n))
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton(t, callback_data=d) for t, d in act["buttons"]]])
+            await reply(message, f"{act['reply']}\n\n{act['label']}", reply_markup=kb)
+            return
+        await reply(message, format_progress(res, n))
+
 def register(app: Application) -> None:
     app.add_handler(CommandHandler("keuangan", keuangan_cmd))
     app.add_handler(CallbackQueryHandler(on_finance_button, pattern=r"^fin:"))
+    app.add_handler(CallbackQueryHandler(on_email_scan_button, pattern=r"^efin:"))
