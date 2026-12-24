@@ -42,13 +42,14 @@ SCOPE_PRESETS = {
 _G = "https://www.googleapis.com/auth/"
 # layanan -> (scope baca, scope tulis); scope tulis juga cukup untuk baca
 SERVICE_SCOPES = {
+    "gmail": ("gmail.readonly", "gmail.modify"),
     "calendar": ("calendar.readonly", "calendar.events"),
     "drive": ("drive.readonly", "drive"),
     "sheets": ("spreadsheets.readonly", "spreadsheets"),
     "docs": ("documents.readonly", "documents"),
     "slides": ("presentations.readonly", "presentations"),
 }
-SERVICE_LABELS = {"calendar": "Calendar", "drive": "Drive", "sheets": "Sheets", "docs": "Docs", "slides": "Slides"}
+SERVICE_LABELS = {"gmail": "Gmail", "calendar": "Calendar", "drive": "Drive", "sheets": "Sheets", "docs": "Docs", "slides": "Slides"}
 
 def has_access(scopes: list[str] | None, service: str, write: bool = False) -> bool:
     read_scope, write_scope = SERVICE_SCOPES[service]
