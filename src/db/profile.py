@@ -11,7 +11,9 @@ class ProfileDoc(TypedDict, total=False):
     user_id: str
     headline: str                      # ringkasan satu baris, misal "Perawat ICU, 6 tahun"
     level: Level
-    skills: dict[str, list[str]]       # kategori bebas sesuai profesi
+    skills: dict[str, list[str]]       # kategori bebas sesuai profesi, hanya skill teknis
+    soft_skills: list[str]
+    spoken_languages: list[str]        # bahasa manusia
     experience_years: dict[str, float] # bidang -> tahun
     best_fit_roles: list[str]
     search_keywords: list[str]
@@ -27,7 +29,7 @@ class ProfileDoc(TypedDict, total=False):
 
 # field yang boleh diubah lewat update_profile (bukan metadata)
 EDITABLE = {
-    "headline", "level", "skills", "experience_years", "best_fit_roles", "search_keywords",
+    "headline", "level", "skills", "soft_skills", "spoken_languages", "experience_years", "best_fit_roles", "search_keywords",
     "industries", "education", "certifications", "location", "preferences",
 }
 

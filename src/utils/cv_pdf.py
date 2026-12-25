@@ -8,8 +8,9 @@ _CHARS = str.maketrans({"–": "-", "—": "-", "‘": "'", "’": "'", "“": '
 def _t(text: str) -> str:
     return text.translate(_CHARS).encode("latin-1", "replace").decode("latin-1")
 
-def _skills_line(skills: dict) -> str:
-    return "; ".join(f"{k.replace('_', ' ').title()}: {', '.join(v)}" for k, v in skills.items() if v)
+def _skills_line(p: dict) -> str:
+    groups = {**(p.get("skills") or {}), "Soft Skills": p.get("soft_skills"), "Bahasa": p.get("spoken_languages")}
+    return "; ".join(f"{k.replace('_', ' ').title()}: {', '.join(v)}" for k, v in groups.items() if v)
 
 def build_cv_pdf(profile: dict | None = None, name: str = "") -> io.BytesIO:
     """Template CV 1 halaman, 1 kolom (ramah ATS). Dengan `profile` hasil ekstraksi, bagian yang diketahui terisi; sisanya placeholder [..]."""
@@ -50,7 +51,7 @@ def build_cv_pdf(profile: dict | None = None, name: str = "") -> io.BytesIO:
         line(edu)
 
     heading("Keahlian")
-    line(_skills_line(p.get("skills") or {}) or "[Keahlian teknis, alat, bahasa asing, soft skill]")
+    line(_skills_line(p) or "[Keahlian teknis, alat, bahasa asing, soft skill]")
 
     heading("Sertifikasi")
     for cert in p.get("certifications") or ["[Nama sertifikasi] - [Penerbit] ([Tahun])"]:

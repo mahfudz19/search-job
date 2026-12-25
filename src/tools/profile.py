@@ -45,6 +45,8 @@ def format_cv(profile: dict | None) -> str:
         f"• Posisi cocok: {', '.join(profile.get('best_fit_roles') or []) or '-'}",
         f"• Kata kunci pencarian: {', '.join(profile.get('search_keywords') or []) or '-'}",
         f"• Keahlian: {'; '.join(f'{k}: {', '.join(v[:5])}' for k, v in skills.items() if v) or '-'}",
+        f"• Soft skill: {', '.join(profile.get('soft_skills') or []) or '-'}",
+        f"• Bahasa: {', '.join(profile.get('spoken_languages') or []) or '-'}",
         f"• Pengalaman: {', '.join(f'{k} {v:g} th' for k, v in (profile.get('experience_years') or {}).items()) or '-'}",
         f"• Pendidikan: {', '.join(profile.get('education') or []) or '-'}",
         f"• Lokasi: {profile.get('location') or '-'}",
@@ -60,6 +62,8 @@ MODEL_NAME = os.environ.get("AI_MODEL") or "ag/gemini-4-hydrogen-low"
 class ProfileAnalysis(BaseModel):
     headline: str
     skills: dict[str, list[str]]
+    soft_skills: list[str] = []
+    spoken_languages: list[str] = []
     experience_years: dict[str, float]
     level: Level
     best_fit_roles: list[str]
@@ -106,6 +110,8 @@ dan kembalikan HANYA JSON valid (tanpa markdown/penjelasan) dengan field persis 
 {{
   "headline": "ringkasan satu baris, misal 'Perawat ICU, 6 tahun'",
   "skills": {{"kategori": ["skill1", "skill2"]}},
+  "soft_skills": ["Komunikasi", "Teamwork"],
+  "spoken_languages": ["Bahasa Indonesia", "Bahasa Inggris"],
   "experience_years": {{"bidang": 0.0}},
   "level": "entry | junior | mid | senior | lead",
   "best_fit_roles": ["role1", "role2"],
@@ -118,7 +124,9 @@ dan kembalikan HANYA JSON valid (tanpa markdown/penjelasan) dengan field persis 
 
 Aturan untuk skills:
 - Buat nama kategori sendiri yang sesuai profesi orang ini (misal "klinis", "alat & perangkat lunak", "manajemen", "desain", "bahasa pemrograman").
-- Wajib ada kategori "soft_skills" jika ada, dan "spoken_languages" untuk bahasa manusia (Bahasa Indonesia, Inggris, dll), bukan di soft_skills.
+- "skills" HANYA keahlian teknis/profesi (alat, metode, software, bahasa pemrograman). Jangan taruh soft skill atau bahasa manusia di sini.
+- Soft skill (komunikasi, leadership, problem solving, dll) masuk ke "soft_skills".
+- Bahasa manusia (Bahasa Indonesia, Inggris, dll) masuk ke "spoken_languages".
 - Isi hanya skill yang benar-benar tertulis atau jelas tersirat dari pengalaman.
 
 Aturan untuk level:
