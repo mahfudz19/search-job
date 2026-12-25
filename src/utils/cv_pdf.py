@@ -34,7 +34,7 @@ def build_cv_pdf(profile: dict | None = None, name: str = "") -> io.BytesIO:
     pdf.set_font("Helvetica", "B", 18)
     pdf.cell(0, 9, _t(name.strip() or "[Nama Lengkap]"), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "", 10)
-    line(f"{p.get('location') or '[Kota]'} | [Nomor HP] | [Email] | [LinkedIn / Portofolio]")
+    line(f"{p.get('location') or '[Kota, Negara]'} | [Nomor HP] | [Email] | [LinkedIn / Portofolio]")
 
     heading("Ringkasan Profil")
     line(p.get("headline") or "[2-3 kalimat: profesi, lama pengalaman, keahlian utama, dan posisi yang dituju]")

@@ -46,10 +46,27 @@ def list_profiles() -> list[dict]:
 def is_cached(user_id: str, source_hash: str) -> bool:
     return bool(_col().find_one({"user_id": _user_ref(user_id), "source_hash": source_hash}, {"_id": 1}))
 
+def normalize_location(value: str | None) -> str:
+    if value is None:
+        return ""
+    raw = str(value).strip()
+    if not raw:
+        return ""
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 2 or not all(parts):
+        raise ValueError("Format lokasi harus 'Kota, Negara' (contoh: Makassar, Indonesia).")
+    return f"{parts[0]}, {parts[1]}"
+
+
 def save_profile(user_id: str, data: dict, source_hash: str | None = None, model: str | None = None) -> None:
     """Upsert hasil analisis. `preferences` milik user tidak ikut tertimpa."""
     now = datetime.now(timezone.utc)
     fields = {k: v for k, v in data.items() if k in EDITABLE and k != "preferences"}
+    if "location" in fields:
+        try:
+            fields["location"] = normalize_location(fields["location"])
+        except ValueError:
+            fields["location"] = ""
     if source_hash:
         fields["source_hash"] = source_hash
     if model:
@@ -64,6 +81,8 @@ def update_profile(user_id: str, fields: dict) -> bool:
     changes = {k: v for k, v in fields.items() if k in EDITABLE}
     if not changes:
         raise ValueError(f"tidak ada field yang bisa diubah, pilih dari: {sorted(EDITABLE)}")
+    if "location" in changes:
+        changes["location"] = normalize_location(changes["location"])
     changes["updated_at"] = datetime.now(timezone.utc)
     return _col().update_one({"user_id": _user_ref(user_id)}, {"$set": changes}).matched_count == 1
 

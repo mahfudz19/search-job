@@ -2,10 +2,10 @@ import hashlib
 import os
 
 from anthropic import Anthropic
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from db.users import get_user
-from db.profile import EDITABLE, get_profile, update_profile, Level, get_profile, is_cached, save_profile
+from db.profile import EDITABLE, get_profile, update_profile, Level, is_cached, normalize_location, save_profile
 from tools import get_tool_context, tool
 from utils.cv_pdf import build_cv_pdf
 from utils.files import MAX_DOC_CHARS
@@ -19,7 +19,7 @@ CV_GUIDE = (
     "• Jabatan/posisi + lama pengalaman tiap pekerjaan (tahun mulai–selesai)\n"
     "• Keahlian utama (alat, software, sertifikat, bahasa asing)\n"
     "• Pendidikan & sertifikasi\n"
-    "• Kota/lokasi domisili\n"
+    "• Lokasi domisili (format: Kota, Negara, contoh: Makassar, Indonesia)\n"
     "• Ringkasan singkat atau posisi yang dituju\n\n"
     "Bot memakai CV ini untuk menentukan kata kunci pencarian dan menghitung kecocokan lowongan. "
     "Tidak ada informasi yang dikarang: bagian yang tidak tertulis di CV dibiarkan kosong."
@@ -29,7 +29,7 @@ _CV_CHECKS = {
     "search_keywords": ("Kata kunci pencarian", "tulis jabatan/posisi yang dituju"),
     "skills": ("Keahlian", "cantumkan keahlian, alat, dan bahasa"),
     "experience_years": ("Lama pengalaman", "cantumkan tahun mulai–selesai tiap pekerjaan"),
-    "location": ("Lokasi", "cantumkan kota domisili"),
+    "location": ("Lokasi", "cantumkan dengan format Kota, Negara (contoh: Makassar, Indonesia)"),
     "education": ("Pendidikan", "cantumkan pendidikan terakhir"),
 }
 
@@ -52,7 +52,7 @@ def format_cv(profile: dict | None) -> str:
     missing = [f"• {label}: {tip}" for key, (label, tip) in _CV_CHECKS.items() if not profile.get(key)]
     if missing:
         lines += ["", "⚠️ Belum terbaca dari CV (hasil lebih akurat jika dilengkapi):", *missing]
-    lines += ["", "Salah baca? Kirim CV versi baru, atau minta ubah lewat chat (mis. \"ubah lokasi jadi Bandung\")."]
+    lines += ["", "Salah baca? Kirim CV versi baru, atau minta ubah lewat chat (mis. \"ubah lokasi jadi Bandung, Indonesia\")."]
     return "\n".join(lines)
 MODEL_NAME = os.environ.get("AI_MODEL") or "ag/gemini-4-hydrogen-low"
 
@@ -68,6 +68,14 @@ class ProfileAnalysis(BaseModel):
     education: list[str] = []
     certifications: list[str] = []
     location: str = ""
+
+    @field_validator("location", mode="before")
+    @classmethod
+    def _clean_location(cls, v):
+        try:
+            return normalize_location(v)
+        except ValueError:
+            return ""
 
 
 def extract_profile(prompt: str) -> ProfileAnalysis:
@@ -105,7 +113,7 @@ dan kembalikan HANYA JSON valid (tanpa markdown/penjelasan) dengan field persis 
   "industries": ["industri1"],
   "education": ["S1 Keperawatan - Universitas X"],
   "certifications": ["sertifikasi1"],
-  "location": "kota/negara atau kosong"
+  "location": "Kota, Negara (contoh: Makassar, Indonesia) atau string kosong"
 }}
 
 Aturan untuk skills:
@@ -129,6 +137,10 @@ Aturan untuk search_keywords:
 - Maksimal 6-8 kata kunci unik berupa judul pekerjaan/peran yang dipakai di lowongan nyata.
 - DILARANG duplikat atau sinonim hampir sama (pilih salah satu).
 - Fokus pada peran inti dan spesialisasi, bukan nama perusahaan, bukan istilah terlalu umum.
+
+Aturan untuk location:
+- Isi HANYA jika domisili kandidat tertulis eksplisit di dokumen, wajib format "Kota, Negara" (contoh: "Makassar, Indonesia").
+- JANGAN menebak lokasi dari nama kampus, kantor, atau bahasa dokumen. Jika tidak tertulis eksplisit atau tidak lengkap, isi "".
 
 Aturan umum:
 - Field yang tidak ada di dokumen: isi list kosong atau string kosong, jangan mengarang.
@@ -163,7 +175,8 @@ def extract_and_save_profile(user_id: str, profile_text: str) -> dict:
         "Jika user minta template/contoh file CV, panggil template (mengirim PDF template; terisi dari profil jika sudah ada). "
         "Aturan extract: gunakan hanya untuk CV/resume/portofolio (bukan invoice, laporan, atau tabel umum). "
         "Jika user mengirim file PDF/DOCX/teks berisi CV, WAJIB panggil extract di giliran yang sama karena isi file tidak tersimpan di riwayat chat. "
-        "Gunakan update untuk mengubah sebagian field (misal location atau preferences) tanpa analisis ulang."
+        "Gunakan update untuk mengubah sebagian field (misal location atau preferences) tanpa analisis ulang. "
+        "Khusus field location wajib format 'Kota, Negara' (contoh: 'Makassar, Indonesia'); jika user hanya menyebut kota, tanyakan negaranya dulu sebelum memanggil update."
     ),
     {
         "action": {"type": "string", "enum": ["get", "extract", "update", "guide", "template"]},
@@ -173,7 +186,7 @@ def extract_and_save_profile(user_id: str, profile_text: str) -> dict:
         },
         "fields": {
             "type": "object",
-            "description": f"Field yang diubah untuk action=update. Pilihan: {', '.join(sorted(EDITABLE))}",
+            "description": f"Field yang diubah untuk action=update. Pilihan: {', '.join(sorted(EDITABLE))}. Field location wajib format 'Kota, Negara'.",
         },
     },
     ["action"],
