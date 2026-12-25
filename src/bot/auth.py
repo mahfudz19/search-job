@@ -28,9 +28,22 @@ _HELP_TEXT = (
     "• Catat & rekap keuangan + scan mutasi Gmail\n"
     "• Export laporan ke Excel / CSV / PDF / Word\n"
     "• Cek & atur Gmail / Google Calendar\n"
+    "• Cari lowongan sesuai CV & lihat yang paling cocok\n"
     "• Bikin jadwal otomatis & atur gaya bot\n\n"
     "Shortcut gratis (0 token):\n"
-    "/keuangan · /jadwal · /profile · /login · /logout"
+    "/keuangan · /jadwal · /profile · /login · /logout\n"
+    "/cv — panduan isi CV & hasil baca CV (kirim file CV dulu)\n"
+    "/lowongan_baru [lokasi] — cari lowongan baru\n"
+    "/lowongan — lowongan paling cocok · /skor — hitung ulang kecocokan\n\n"
+    "Cara cari lowongan:\n"
+    "1. Kirim CV (PDF/DOCX). Cek hasil bacanya lewat /cv, atau ambil template CV-nya dari tombol di /cv\n"
+    "2. Ketik /lowongan_baru atau /lowongan_baru Jakarta untuk kota tertentu\n"
+    "3. Pencarian memakan beberapa menit. Setiap tahap dikabari di chat. Jika terhenti, tekan ▶️ Lanjut\n"
+    "4. Lihat hasilnya lewat /lowongan\n\n"
+    "Catatan:\n"
+    "• Pemindaian email besar dilanjutkan lewat tombol ▶️ Lanjut 100 atau ⏩ Lanjut sampai selesai\n"
+    "• Kuota token harian hanya terpakai saat chat dengan AI, foto, voice, dan pemindaian email\n"
+    "• Menu /keuangan, /cv, /lowongan, dan /skor tidak memakai token"
 )
 
 

@@ -4,12 +4,56 @@ import os
 from anthropic import Anthropic
 from pydantic import BaseModel
 
+from db.users import get_user
 from db.profile import EDITABLE, get_profile, update_profile, Level, get_profile, is_cached, save_profile
 from tools import get_tool_context, tool
+from utils.cv_pdf import build_cv_pdf
 from utils.files import MAX_DOC_CHARS
 from utils import responseAiToText
 
 MIN_PROFILE_CHARS = 50
+
+CV_GUIDE = (
+    "📄 Panduan CV untuk pencarian lowongan\n"
+    "Kirim CV sebagai file PDF/DOCX (atau tempel teksnya di chat). Makin lengkap, makin akurat hasilnya. Sebaiknya memuat:\n"
+    "• Jabatan/posisi + lama pengalaman tiap pekerjaan (tahun mulai–selesai)\n"
+    "• Keahlian utama (alat, software, sertifikat, bahasa asing)\n"
+    "• Pendidikan & sertifikasi\n"
+    "• Kota/lokasi domisili\n"
+    "• Ringkasan singkat atau posisi yang dituju\n\n"
+    "Bot memakai CV ini untuk menentukan kata kunci pencarian dan menghitung kecocokan lowongan. "
+    "Tidak ada informasi yang dikarang: bagian yang tidak tertulis di CV dibiarkan kosong."
+)
+# field -> (label, saran jika kosong); dipakai pencarian (kata kunci) & penilaian (sisanya)
+_CV_CHECKS = {
+    "search_keywords": ("Kata kunci pencarian", "tulis jabatan/posisi yang dituju"),
+    "skills": ("Keahlian", "cantumkan keahlian, alat, dan bahasa"),
+    "experience_years": ("Lama pengalaman", "cantumkan tahun mulai–selesai tiap pekerjaan"),
+    "location": ("Lokasi", "cantumkan kota domisili"),
+    "education": ("Pendidikan", "cantumkan pendidikan terakhir"),
+}
+
+def format_cv(profile: dict | None) -> str:
+    """Ringkasan profil hasil ekstraksi + bagian yang kosong. Murni teks, tanpa AI."""
+    if not profile:
+        return CV_GUIDE + "\n\nStatus: belum ada CV. Kirim file CV-mu sekarang."
+    skills = profile.get("skills") or {}
+    lines = [
+        "📄 Profil CV kamu (hasil baca otomatis)",
+        f"• Ringkasan: {profile.get('headline') or '-'}",
+        f"• Level: {profile.get('level') or '-'}",
+        f"• Posisi cocok: {', '.join(profile.get('best_fit_roles') or []) or '-'}",
+        f"• Kata kunci pencarian: {', '.join(profile.get('search_keywords') or []) or '-'}",
+        f"• Keahlian: {'; '.join(f'{k}: {', '.join(v[:5])}' for k, v in skills.items() if v) or '-'}",
+        f"• Pengalaman: {', '.join(f'{k} {v:g} th' for k, v in (profile.get('experience_years') or {}).items()) or '-'}",
+        f"• Pendidikan: {', '.join(profile.get('education') or []) or '-'}",
+        f"• Lokasi: {profile.get('location') or '-'}",
+    ]
+    missing = [f"• {label}: {tip}" for key, (label, tip) in _CV_CHECKS.items() if not profile.get(key)]
+    if missing:
+        lines += ["", "⚠️ Belum terbaca dari CV (hasil lebih akurat jika dilengkapi):", *missing]
+    lines += ["", "Salah baca? Kirim CV versi baru, atau minta ubah lewat chat (mis. \"ubah lokasi jadi Bandung\")."]
+    return "\n".join(lines)
 MODEL_NAME = os.environ.get("AI_MODEL") or "ag/gemini-4-hydrogen-low"
 
 
@@ -114,13 +158,15 @@ def extract_and_save_profile(user_id: str, profile_text: str) -> dict:
 @tool(
     "profile",
     (
-        "Kelola profil pencarian kerja user: get, extract, atau update. "
+        "Kelola profil pencarian kerja user: get, extract, update, guide, atau template. "
+        "Jika user bertanya cara/format/isi CV, WAJIB panggil guide (panduan + tombol template dikirim otomatis; jangan mengarang struktur CV sendiri). "
+        "Jika user minta template/contoh file CV, panggil template (mengirim PDF template; terisi dari profil jika sudah ada). "
         "Aturan extract: gunakan hanya untuk CV/resume/portofolio (bukan invoice, laporan, atau tabel umum). "
         "Jika user mengirim file PDF/DOCX/teks berisi CV, WAJIB panggil extract di giliran yang sama karena isi file tidak tersimpan di riwayat chat. "
         "Gunakan update untuk mengubah sebagian field (misal location atau preferences) tanpa analisis ulang."
     ),
     {
-        "action": {"type": "string", "enum": ["get", "extract", "update"]},
+        "action": {"type": "string", "enum": ["get", "extract", "update", "guide", "template"]},
         "profile_text": {
             "type": "string",
             "description": "Teks lengkap CV/portofolio user (wajib untuk action=extract, min 50 karakter)",
@@ -140,10 +186,26 @@ def _profile(args, pending_actions):
 
     action = args["action"]
 
+    if action == "guide":
+        pending_actions.append({
+            "label": "Mau template CV-nya?",
+            "buttons": [("📥 Unduh template CV (PDF)", "cv:tpl")],
+            "reply": CV_GUIDE,
+        })
+        return {"ok": True, "note": "Panduan CV + tombol unduh template sudah dikirim ke user. Jangan panggil tool lagi dan jangan menulis ulang panduannya."}
+
+    if action == "template":
+        pending_actions.append({
+            "document": build_cv_pdf(get_profile(user_id), name=(get_user(user_id) or {}).get("name", "")),
+            "filename": "template_cv.pdf",
+            "caption": "Template CV (1 halaman, ramah ATS). Isi bagian [..], simpan, lalu kirim balik ke sini.",
+        })
+        return {"ok": True, "note": "File template sudah dikirim. Beri tahu user dalam 1 kalimat: isi bagian [..] lalu kirim balik untuk dianalisis. Jangan panggil tool lagi."}
+
     if action == "get":
         doc = get_profile(user_id)
         if not doc:
-            return {"found": False, "note": "Profil belum ada. Minta user kirim teks atau file CV/PDF/DOCX."}
+            return {"found": False, "note": "Profil belum ada. Minta user kirim file CV (PDF/DOCX) atau teks CV; arahkan ke /cv untuk panduan isi CV."}
         return {"found": True, "profile": doc}
 
     if action == "extract":
@@ -155,7 +217,8 @@ def _profile(args, pending_actions):
         return {
             "ok": True,
             **res,
-            "note": "Selesai. Jangan panggil profile lagi, langsung sampaikan ringkasan profil ke user.",
+            "summary": format_cv(res["profile"]),
+            "note": "Selesai. Jangan panggil profile lagi. Relay `summary` apa adanya ke user (termasuk bagian yang belum terbaca).",
         }
 
     if action == "update":

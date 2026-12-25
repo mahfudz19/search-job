@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -146,8 +147,8 @@ async def run_agent(
                 result = json.dumps({"note": "Sudah dijalankan barusan dengan argumen sama. Jangan panggil lagi, langsung balas ke user."})
             else:
                 seen_calls.add(call_key)
-                result = run_tool(
-                    fn["name"], args, pending_actions,
+                result = await asyncio.to_thread(
+                    run_tool, fn["name"], args, pending_actions,
                     role=role, user_id=user_id, scopes=scopes, chat_id=chat_id,
                 )
                 log.info("tool %s %s -> %.200s", fn["name"], args, result)

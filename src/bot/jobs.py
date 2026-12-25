@@ -12,6 +12,7 @@ from db.profile import get_profile
 from get_job.scoring_client import PendingDetailsError, score_jobs, list_scored_jobs
 from get_job.scraping_client import trigger_search, wait_run
 from get_job.scraping_detail_client import trigger_details
+from tools.finance import take_pending
 
 log = logging.getLogger(__name__)
 _BATCH_SIZE = 10
@@ -30,7 +31,10 @@ def _claim(user_id: str, stage: str) -> bool:
     _active[user_id] = stage
     return True
 
-def _busy_text(user_id: str) -> str:
+def active_stage(user_id: str) -> str | None:
+    return _active.get(user_id)
+
+def busy_text(user_id: str) -> str:
     return f"⏳ Permintaanmu masih diproses ({_STAGE_TEXT.get(_active.get(user_id), 'berjalan')}). Hasil akan dikirim di chat ini."
 
 class _Progress:
@@ -77,7 +81,7 @@ async def _score_step(p: _Progress, user_id: str) -> None:
     _active[user_id] = "skor"
     profile = await asyncio.to_thread(get_profile, user_id)
     if not profile:
-        await p.end("⚠️ Profilmu belum ada. Kirim CV (PDF atau DOCX) dulu, lalu coba lagi.")
+        await p.end("⚠️ Profilmu belum ada. Kirim CV (PDF atau DOCX) dulu (ketik /cv untuk panduan isinya), lalu coba lagi.")
         return
 
     await p.set("⏳ Langkah 3 dari 3: menghitung kecocokan lowongan dengan profilmu...")
@@ -113,7 +117,7 @@ async def _score_step(p: _Progress, user_id: str) -> None:
     await p.set("✅ Langkah 3 selesai.")
     await p.end(
         f"✅ Selesai! {count} lowongan sudah dihitung kecocokannya.\n\nPaling cocok untukmu:\n{top}\n\n"
-        "Ketik /list_job untuk melihat daftar dan cara melamar."
+        "Ketik /lowongan untuk melihat daftar dan cara melamar."
     )
 
 async def _detail_loop(p: _Progress, user_id: str) -> None:
@@ -169,7 +173,7 @@ async def _search_flow(p: _Progress, user_id: str, run_id: str) -> None:
     run = await wait_run(run_id, interval=5.0, timeout=300.0)
     if run.get("status") == "failed":
         log.warning("pencarian gagal: %s", run.get("error"))
-        await p.end(f"{_ERR} Coba /cari_job lagi nanti.")
+        await p.end(f"{_ERR} Coba /lowongan_baru lagi nanti.")
         return
 
     r = run.get("result") or {}
@@ -185,13 +189,10 @@ async def _search_flow(p: _Progress, user_id: str, run_id: str) -> None:
     else:
         await _score_step(p, user_id)
 
-async def cari_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not await require_auth(update):
-        return
-
-    user_id = get_user_id(update)
+async def _start_search(application: Application, chat_id: int, user_id: str, location: str, say: Callable[[str], Awaitable]) -> None:
+    """Mulai pencarian + alur lanjutannya di background. Semua balasan lewat `say`."""
     if not _claim(user_id, "pencarian"):
-        await reply(update.message, _busy_text(user_id))
+        await say(busy_text(user_id))
         return
 
     launched = False
@@ -199,30 +200,58 @@ async def cari_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
         profile = await asyncio.to_thread(get_profile, user_id)
         keywords = (profile or {}).get("search_keywords") or []
         if not keywords:
-            await reply(update.message, "⚠️ Kamu belum punya kata kunci pencarian. Kirim CV dulu (PDF atau DOCX), lalu coba /cari_job lagi.")
+            await say("⚠️ Kamu belum punya kata kunci pencarian. Kirim CV dulu (PDF atau DOCX; ketik /cv untuk panduan isinya), lalu coba /lowongan_baru lagi.")
             return
 
-        location = " ".join(context.args or []).strip()
         try:
             started = await trigger_search(user_id, keywords, location)
         except RuntimeError as e:  # 409 antrean dipakai proses lain
-            log.warning("cari_job user %s sibuk: %s", user_id, e)
-            await reply(update.message, _BUSY)
+            log.warning("cari user %s sibuk: %s", user_id, e)
+            await say(_BUSY)
             return
         except Exception as e:
-            log.error("gagal cari_job user %s: %s", user_id, e)
-            await reply(update.message, _ERR)
+            log.error("gagal cari user %s: %s", user_id, e)
+            await say(_ERR)
             return
 
-        await reply(update.message, "🔎 Mencari lowongan baru untukmu. Setiap langkah selesai, saya kabari di chat ini.")
+        await say("🔎 Mencari lowongan baru untukmu. Setiap langkah selesai, saya kabari di chat ini.")
         run_id = started["run_id"]
-        context.application.create_task(
-            _run(context.bot, update.effective_chat.id, user_id, lambda p: _search_flow(p, user_id, run_id))
+        application.create_task(
+            _run(application.bot, chat_id, user_id, lambda p: _search_flow(p, user_id, run_id))
         )
         launched = True
     finally:
         if not launched:
             _active.pop(user_id, None)
+
+async def cari_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await require_auth(update):
+        return
+    location = " ".join(context.args or []).strip()
+    await _start_search(
+        context.application, update.effective_chat.id, get_user_id(update), location,
+        lambda t: reply(update.message, t),
+    )
+
+async def on_search_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """jobsrch:go:<token> / jobsrch:no:<token> — konfirmasi pencarian yang diminta lewat chat AI."""
+    query = update.callback_query
+    await query.answer()
+    if not is_allowed_chat(query.message.chat.id):
+        return
+    _, mode, token = query.data.split(":", 2)
+    payload = take_pending(token, get_user_id(update))
+    if not payload or payload.get("kind") != "job_search":
+        await query.edit_message_text("Tombol sudah kedaluwarsa. Minta cari lowongan lagi.")
+        return
+    if mode == "no":
+        await query.edit_message_text("❌ Pencarian dibatalkan.")
+        return
+    await query.edit_message_reply_markup(reply_markup=None)
+    await _start_search(
+        context.application, query.message.chat.id, get_user_id(update), payload.get("location", ""),
+        lambda t: reply(query.message, t),
+    )
 
 async def scoring_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await require_auth(update):
@@ -230,7 +259,7 @@ async def scoring_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user_id = get_user_id(update)
     if not _claim(user_id, "skor"):
-        await reply(update.message, _busy_text(user_id))
+        await reply(update.message, busy_text(user_id))
         return
     context.application.create_task(
         _run(context.bot, update.effective_chat.id, user_id, lambda p: _score_step(p, user_id))
@@ -249,7 +278,7 @@ async def on_detail_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user_id = get_user_id(update)
     if not _claim(user_id, "detail"):
-        await reply(query.message, _busy_text(user_id))
+        await reply(query.message, busy_text(user_id))
         return
 
     step = _score_step if action == "score" else _detail_loop
@@ -270,7 +299,7 @@ async def list_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await reply(update.message, _ERR)
         return
     if not jobs:
-        await reply(update.message, "Belum ada lowongan yang sudah dihitung kecocokannya. Jalankan /cari_job dulu.")
+        await reply(update.message, "Belum ada lowongan yang sudah dihitung kecocokannya. Jalankan /lowongan_baru dulu.")
         return
     lines = [
         f"{i}. {round(j['score'] * 100)}% | {j.get('title')} - {j.get('company')}\n   {j.get('apply_url') or '-'}"
@@ -280,7 +309,9 @@ async def list_job(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def register(app: Application) -> None:
-    app.add_handler(CommandHandler("cari_job", cari_job))
-    app.add_handler(CommandHandler("scoring_job", scoring_job))
-    app.add_handler(CommandHandler("list_job", list_job))
+    # nama lama tetap jalan sebagai alias
+    app.add_handler(CommandHandler(["lowongan_baru", "cari", "cari_job"], cari_job))
+    app.add_handler(CommandHandler(["skor", "scoring_job"], scoring_job))
+    app.add_handler(CommandHandler(["lowongan", "list_job"], list_job))
+    app.add_handler(CallbackQueryHandler(on_search_button, pattern=r"^jobsrch:"))
     app.add_handler(CallbackQueryHandler(on_detail_button, pattern=r"^jobdet:"))
